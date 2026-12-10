@@ -17,7 +17,7 @@ Langkah 5 bisa dikerjakan paralel setelah 1 (tidak menyentuh repo ini). Langkah 
 
 PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README, `docs/design.md`. Tidak ada kerja.
 
-## 1. Spesifikasi teruji (tanpa I/O)
+## 1. Spesifikasi teruji (tanpa I/O) — SELESAI (PR #4, termasuk technician)
 
 - **Cakupan:** ADR orkestrator; model pydantic pipeline + run; loader + validasi `PIPELINES_FILE` + hash; fungsi
   murni `decide()` yang mengimplementasikan STATE_MACHINE §4–§7.
@@ -34,7 +34,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR (tidak ada runtime).
 - **Di luar cakupan:** KV, HTTP, adapter, API.
 
-## 2. Store + engine (dengan fake)
+## 2. Store + engine (dengan fake) — SEDANG
 
 - **Cakupan:** `RunStore` di atas JetStream KV (create, get, update CAS, list non-terminal, delete CAS);
   salinan `KvLease`; `Engine` (putaran pemindai: lease → list → observe → decide → CAS → aksi; retry CAS maks 5×;

@@ -10,6 +10,7 @@ sebelumnya terkonfirmasi terminal — tidak pernah ada dua attempt aktif untuk s
 
 from __future__ import annotations
 
+import hashlib
 import random
 from dataclasses import dataclass
 from typing import Literal
@@ -198,9 +199,10 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
             return _retry_or_fail(r, spec, "executor_failed", now, cfg, rng, ev.error)
         if t == "child_checks_failed":
             if c.role == "main" and isinstance(step, AgentStep) and step.repair and c.round < step.repair.max_rounds:
-                actions = _dispatch(r, "repair", c.round + 1, now)  # R31: technician memperbaiki
-                r.current.last_error = ev.error and ev.error[:1000]  # ringkasan tes merah = input technician
-                return actions
+                # R31: technician memperbaiki. Ringkasan tes merah disimpan sebagai output langkah agent (input
+                # technician) agar tetap ada saat technician di-retry; ditimpa hasil hijau nanti.
+                r.outputs[step.name] = text_output(ev.error or "")
+                return _dispatch(r, "repair", c.round + 1, now)
             _fail(r, "checks_failed", now, ev.error)  # R8 / R15: tanpa technician / putaran habis
             return []
         if c.phase == Phase.WAITING:
@@ -224,6 +226,10 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
     if c.phase == Phase.BACKOFF and t == "backoff_elapsed" and _due(c.not_before, now):  # R18
         return _dispatch(r, c.role, c.round, now, c.attempt + 1)
     return None
+
+
+def text_output(text: str) -> Output:
+    return Output(text=text, size=len(text.encode()), sha256=hashlib.sha256(text.encode()).hexdigest())
 
 
 # --- helper -------------------------------------------------------------------------------------------------

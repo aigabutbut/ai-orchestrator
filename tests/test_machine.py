@@ -372,7 +372,7 @@ def test_r31_qa_red_dispatches_technician():
     c = run.current
     assert run.status == RunStatus.RUNNING and run.step_index == 2
     assert (c.role, c.round, c.attempt, c.phase) == ("repair", 1, 1, Phase.DISPATCHING)
-    assert c.child_id == "o-r1-2-t1-1" and c.last_error == "3 tes merah"
+    assert c.child_id == "o-r1-2-t1-1" and run.outputs["qa"].text == "3 tes merah"
 
 
 def test_r31_also_from_stopping():
@@ -417,3 +417,11 @@ def test_cancel_during_repair():
     run = go(red(waiting(2)), "cancel_request")
     assert run.status == RunStatus.CANCELLING
     assert go(run, "child_succeeded").status == RunStatus.CANCELLED
+
+
+def test_red_summary_survives_technician_retry():
+    run = go(red(waiting(2)), "dispatch_accepted")
+    run.pipeline.steps[2].repair.retries = 1
+    run = go(run, "child_failed", error="dlq")
+    run = go(run, "backoff_elapsed", now=run.current.not_before)
+    assert run.current.child_id == "o-r1-2-t1-2" and run.outputs["qa"].text == "3 tes merah"

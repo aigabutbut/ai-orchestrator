@@ -9,7 +9,7 @@ description = "Orkestrator alur kerja multi-langkah di atas NATS (pasangan ai-qu
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["pydantic>=2.11"]
+dependencies = ["pydantic>=2.11", "nats-py>=2.9,<3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
@@ -22,6 +22,9 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Tes NATS nyata (butuh nats-server) tidak ikut run biasa; jalankan dengan `pytest -m e2e`.
+addopts = "-m 'not e2e'"
+markers = ["e2e: uji dengan nats-server nyata (pytest -m e2e)"]
 
 [tool.ruff]
 line-length = 120
