@@ -28,18 +28,19 @@ class Clock:
 
 
 class World:
-    def __init__(self, steps=None, run_id="r1") -> None:
+    def __init__(self, steps=None, run_id="r1", data_class="sensitive") -> None:
         self.kv, self.ex, self.clock = FakeKV(), FakeExecutor(), Clock()
         self.store = RunStore(self.kv)
         self.run_id = run_id
         self.steps = steps
+        self.data_class = data_class
 
     def engine(self, **kw) -> Engine:
         return Engine(self.store, {"ai": self.ex, "agent": self.ex}, cfg=CFG, clock=self.clock,
                       rng=random.Random(0), **kw)
 
     async def create(self) -> None:
-        await self.store.create(start(self.steps, self.run_id).run)
+        await self.store.create(start(self.steps, self.run_id, data_class=self.data_class).run)
 
     async def run(self):
         return (await self.store.get(self.run_id))[0]
@@ -360,3 +361,34 @@ async def test_sweep_never_deletes_active_run():
     w.ex.cancel_works = False
     await e.scan()
     assert await w.store.get("r1") is not None
+
+
+# --- fallback cloud (Q5) ---------------------------------------------------------------------------------
+
+FB_STEPS = [{"name": "a", "target": "ai", "kind": "analysis", "timeout_s": 60, "retries": 1,
+             "fallback_kind": "cloud-analysis"}]
+
+
+async def _fail_first(w: World) -> tuple[dict, dict]:
+    e = w.engine()
+    await w.create()
+    await e.scan()
+    first = w.body("o-r1-0-1")
+    w.ex.finish("o-r1-0-1", ad.Failed("backend down"))
+    await e.scan()
+    w.clock.now = (await w.run()).current.not_before
+    await e.scan()
+    return first, w.body("o-r1-0-2")
+
+
+async def test_fallback_normal_run_escalates_then_retries_on_cloud():
+    first, retry = await _fail_first(World(FB_STEPS, data_class="normal"))
+    assert first["kind"] == "analysis" and first["routing"] == {"escalate_on_fail": True}
+    assert retry["kind"] == "cloud-analysis" and "routing" not in retry
+    assert retry["metadata"]["fallback_from"] == "analysis" and retry["data_class"] == "normal"
+
+
+async def test_fallback_ignored_for_sensitive_run():
+    first, retry = await _fail_first(World(FB_STEPS))
+    assert "routing" not in first and "routing" not in retry
+    assert retry["kind"] == "analysis" and retry["data_class"] == "sensitive"
