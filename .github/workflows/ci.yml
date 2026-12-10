@@ -11,6 +11,8 @@ permissions:
 
 env:
   NATS_SERVER_VERSION: "2.12.7"  # sama dengan ai-queue-worker
+  # E2E kontrak: pelaksana dari ai-queue-worker commit ini (main setelah PR #38: user aiq-orchestrator).
+  AQW_REF: "374ca42dae77ed42301c2a2d8a33124cca6bf0ce"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -50,7 +52,7 @@ jobs:
   e2e:
     name: E2E (nats-server)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     needs: unit
     steps:
       - uses: actions/checkout@v4
@@ -68,8 +70,18 @@ jobs:
           bin="$RUNNER_TEMP/nats-server-v${NATS_SERVER_VERSION}-linux-amd64/nats-server"
           "$bin" --version
           echo "NATS_SERVER_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Checkout ai-queue-worker (dipin)
+        uses: actions/checkout@v4
+        with:
+          repository: aigabutbut/ai-queue-worker
+          ref: ${{ env.AQW_REF }}
+          path: aqw
+      - name: Pull image sandbox agent-runner
+        run: docker pull -q node:22-alpine && docker pull -q postgres:17-alpine
       - name: Run E2E tests
-        run: pytest -m e2e -v
+        env:
+          AQW_SRC: ${{ github.workspace }}/aqw
+        run: pytest -m e2e -v tests
 
   docker:
     name: Docker build & smoke test
