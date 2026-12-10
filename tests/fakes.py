@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from nats.js.errors import KeyNotFoundError, KeyWrongLastSequenceError, NoKeysError
+from nats.js.errors import BadRequestError, KeyNotFoundError, KeyWrongLastSequenceError, NoKeysError
 
 from ai_orchestrator import adapters as ad
 
@@ -58,7 +58,8 @@ class FakeKV:
         self._hook("delete", key)
         cur = self.data.get(key)
         if cur is None or (last is not None and cur.revision != last):
-            raise KeyWrongLastSequenceError(description="wrong last sequence")
+            # seperti nats-server 2.12 + nats-py: delete(last=) basi tidak diterjemahkan ke KeyWrongLastSequenceError
+            raise BadRequestError(code=400, err_code=10071, description="wrong last sequence")
         del self.data[key]  # disederhanakan: tombstone = key tidak ada
         return True
 

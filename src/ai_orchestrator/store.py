@@ -5,10 +5,17 @@ from __future__ import annotations
 from typing import Protocol
 
 from nats.js.api import KeyValueConfig
-from nats.js.errors import BucketNotFoundError, KeyNotFoundError, KeyWrongLastSequenceError, NoKeysError
+from nats.js.errors import (
+    BadRequestError,
+    BucketNotFoundError,
+    KeyNotFoundError,
+    KeyWrongLastSequenceError,
+    NoKeysError,
+)
 
 from .models import Run
 
+WRONG_LAST_SEQUENCE = 10071  # nats-py: delete(last=) basi = BadRequestError, bukan KeyWrongLastSequenceError
 RUNS_BUCKET = "ORCH_RUNS"
 LEADER_BUCKET = "ORCH_LEADER"
 
@@ -54,6 +61,10 @@ class RunStore:
         try:
             await self._kv.delete(run_id, last=last)
         except (KeyWrongLastSequenceError, KeyNotFoundError) as exc:
+            raise Conflict(run_id) from exc
+        except BadRequestError as exc:
+            if exc.err_code != WRONG_LAST_SEQUENCE:
+                raise
             raise Conflict(run_id) from exc
 
     async def keys(self) -> list[str]:

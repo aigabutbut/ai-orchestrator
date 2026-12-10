@@ -120,3 +120,11 @@ async def test_sweep_old_terminal_keeps_active(store):  # N-4
     clock[0] += Config().retention_s + 1
     await e.scan()
     assert await store.keys() == ["aktif"]
+
+
+async def test_delete_missing_key_conflicts(store):
+    await store.create(run_())
+    rev = (await store.get("r1"))[1]
+    await store.delete("r1", rev)
+    with pytest.raises(Conflict):
+        await store.delete("r1", rev)
