@@ -89,13 +89,15 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR; user baru tidak dipakai siapa pun sampai langkah 7.
 - **Di luar cakupan:** rollout ke NATS live (langkah 7, berizin).
 
-## 6. E2E kontrak — SEDANG
+## 6. E2E kontrak — SELESAI (PR #9, #12)
 
 - **Realisasi:** pelaksana dipin lewat **commit source** ai-queue-worker (`AQW_REF` di CI, sama dengan commit yang
   menerbitkan image `sha-…`) dan dijalankan dengan helper E2E repo itu sendiri (`tests/e2e/e2e_stack.py`), bukan
   container: lebih ringan, kode identik dengan image. Sandbox agent-runner memakai Docker asli runner CI (Q7: bisa).
 - **Tercakup:** E-7 (+E-1: technician nyata, approve), FS-03/04 (ai + agent), FS-08 + FS-10, FS-11, FS-16, FS-17
-  + Q12, FS-18. **Belum:** FS-09 (sinyal cancel diblok), E-3/E-4/E-6.
+  + Q12, FS-18, E-3 (cancel saat proses, slot dilepas), E-4 (tombstone saat gateway mati), E-6 (kill -9 20 kali).
+  FS-09 bagian E (sinyal cancel diblok → berhenti lewat KV) dites di repo pelaksana (ai-queue-worker
+  `test_inflight_cancel_without_signal_*`), tidak diulang di sini.
 
 - **Cakupan:** CI menjalankan nats-server (auth) + gateway & worker ai-queue-worker **image dipin** + fake LLM
   (server HTTP kecil OpenAI-compatible, bisa diatur lambat/menolak putus) + agent-runner **image dipin**

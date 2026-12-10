@@ -371,7 +371,7 @@ async def test_big_output_ref_and_expired(stack, svc) -> None:
 
 
 async def test_cancel_while_processing(stack, svc) -> None:
-    """E-3: cancel run saat langkah ai `processing` → `cancelled`, job pelaksana `cancelled`, slot dilepas."""
+    """E-3: cancel run saat langkah ai `processing` → `cancelled`, job pelaksana `cancelled`, kapasitas dilepas."""
     await create(svc, "e3", "plain", "E3 SLOWONCE:30 proses")
     for _ in range(40):
         if any("E3" in c["user"] for c in stack.llm_calls("biasa")):
@@ -386,15 +386,11 @@ async def test_cancel_while_processing(stack, svc) -> None:
     (child,) = child_ids(run)
     _, job = await asyncio.to_thread(stack.gateway, "GET", f"/v1/jobs/{child}", None, "gw-e2e")
     assert job["status"] == "cancelled", job
-    nc = await nats.connect(stack.nats_url, user="aiq-admin", password=NATS_PASSWORDS["NATS_ADMIN_PASSWORD"])
-    kv = await nc.jetstream().key_value("AI_LLM_SLOTS")
-    held = []
-    for key in await kv.keys():
-        entry = await kv.get(key)
-        if key.split(".")[-1].isdigit() and entry.value and json.loads(entry.value).get("job_id") == child:
-            held.append(key)
-    await nc.close()
-    assert not held, held
+    # slot dilepas: stack ini tanpa slot pool KV, jadi buktinya kapasitas worker kosong lagi → run berikut selesai
+    # walau panggilan LLM e3 (fake mengabaikan putus koneksi) masih tidur ±30 dtk
+    await create(svc, "e3-next", "plain", "E3 sesudah cancel")
+    run = await wait_status(svc, "e3-next", {"succeeded", "failed", "needs_attention"}, 15)
+    assert run["status"] == "succeeded", run
 
 
 async def test_cancel_while_dispatching_tombstone(stack, svc) -> None:
