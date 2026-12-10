@@ -70,3 +70,71 @@ jobs:
           echo "NATS_SERVER_BIN=$bin" >> "$GITHUB_ENV"
       - name: Run E2E tests
         run: pytest -m e2e -v
+
+  docker:
+    name: Docker build & smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t ai-orchestrator:ci .
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm --entrypoint id ai-orchestrator:ci -u)" = "10001"
+          docker run --rm --entrypoint python ai-orchestrator:ci -c "import ai_orchestrator.__main__, ai_orchestrator.api"
+          # Tanpa ORCH_CLIENTS_JSON → menolak start (kode 2).
+          set +e; docker run --rm ai-orchestrator:ci; rc=$?; set -e
+          test "$rc" -eq 2
+          clients='{"n8n":{"key_sha256":"'"$(printf x | sha256sum | cut -d' ' -f1)"'","scopes":["runs:write"]}}'
+          # PIPELINES_FILE tidak ada → kode 2.
+          set +e; docker run --rm -e ORCH_CLIENTS_JSON="$clients" ai-orchestrator:ci; rc=$?; set -e
+          test "$rc" -eq 2
+          # NATS tak terjangkau → kode 1 dalam NATS_CONNECT_TIMEOUT.
+          set +e
+          timeout 60 docker run --rm -e ORCH_CLIENTS_JSON="$clients" -e PIPELINES_FILE=/p.json \
+            -v "$PWD/examples/pipelines.json:/p.json:ro" -e NATS_URL=nats://127.0.0.1:4999 \
+            -e NATS_CONNECT_TIMEOUT=3 -e METRICS_PORT=0 ai-orchestrator:ci
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+      - name: Validate compose example
+        run: |
+          set -euo pipefail
+          cp deploy/.env.example deploy/.env
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env config --quiet
+
+  publish:
+    name: Publish image to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [lint, unit, e2e, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=short
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

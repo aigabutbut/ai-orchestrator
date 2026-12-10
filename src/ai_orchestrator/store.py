@@ -75,7 +75,10 @@ class RunStore:
 
 
 async def open_buckets(js, *, lease_ttl_s: float):
-    """Buka (atau buat) `ORCH_RUNS` tanpa TTL (D2) dan `ORCH_LEADER` dengan TTL = 3x lease."""
+    """Buka (atau buat) `ORCH_RUNS` tanpa TTL (D2) dan `ORCH_LEADER` dengan TTL = 3x lease.
+
+    Untuk admin/tes: service hanya membuka bucket (`__main__`), karena user NATS-nya tidak boleh membuat (CONTRACTS §7).
+    """
 
     async def bucket(cfg: KeyValueConfig):
         try:

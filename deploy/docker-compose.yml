@@ -1,0 +1,36 @@
+# CONTOH stack ai-orchestrator (bukan stack live; rollout = langkah 7, butuh izin pemilik).
+# Jalankan SATU replika aktif (leader lease; replika kedua hanya standby).
+#
+# Wajib di .env (lihat .env.example): IMAGE_TAG, NATS_URL, ORCH_CLIENTS_JSON.
+# File di SECRETS_DIR (dibaca user container uid 10001 → `chown 10001:10001`, `chmod 0400`):
+#   nats-password      sandi user NATS aiq-orchestrator (langkah 5)
+#   ai-gateway-key     key klien gateway `orchestrator` di GATEWAY_CLIENTS_JSON ai-queue-worker (kind lokal saja)
+#   agent-gateway-key  GATEWAY_API_KEY agent-runner
+# Bucket KV ORCH_RUNS / ORCH_LEADER dibuat admin (CONTRACTS §7); service menunggu sampai ada.
+services:
+  orchestrator:
+    image: ghcr.io/aigabutbut/ai-orchestrator:${IMAGE_TAG:?IMAGE_TAG wajib}
+    environment:
+      NATS_URL: ${NATS_URL:?NATS_URL wajib}
+      NATS_USER: aiq-orchestrator
+      NATS_PASSWORD_FILE: /run/secrets/nats-password
+      ORCH_CLIENTS_JSON: ${ORCH_CLIENTS_JSON:?ORCH_CLIENTS_JSON wajib}
+      PIPELINES_FILE: /etc/ai-orchestrator/pipelines.json
+      AI_GATEWAY_URL: ${AI_GATEWAY_URL:-http://192.168.18.175:8091}
+      AI_GATEWAY_KEY_FILE: /run/secrets/ai-gateway-key
+      AGENT_GATEWAY_URL: ${AGENT_GATEWAY_URL:-http://192.168.18.176:8089}
+      AGENT_GATEWAY_KEY_FILE: /run/secrets/agent-gateway-key
+      INSTANCE_ID: ${INSTANCE_ID:-ai-orchestrator}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ${PIPELINES_FILE_HOST:-./pipelines.json}:/etc/ai-orchestrator/pipelines.json:ro
+      - ${SECRETS_DIR:-./secrets}:/run/secrets:ro
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["${HTTP_PORT:-8093}:8093", "${METRICS_PORT:-9121}:9121"]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources: {limits: {memory: 192M}}
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}

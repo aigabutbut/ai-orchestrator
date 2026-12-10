@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Mapping
 
 from . import adapters as ad
+from . import metrics
 from .lease import KvLease, LeaseConflict
 from .machine import CHILD_TERMINAL, Config, Event, Result, decide, source_key, text_output
 from .models import TERMINAL, AgentStep, AiStep, Output, OutputRef, Phase, Run, RunStatus
@@ -46,13 +47,22 @@ class Engine:
     async def scan(self) -> bool:
         """Satu putaran pemindai. False = bukan leader (tidak menyentuh run apa pun)."""
         if not await self._lead():
+            metrics.LEADER.set(0)
             return False
+        seen = []
         for run_id in await self.store.keys():
             try:
-                await self.reconcile(run_id)
+                run = await self.reconcile(run_id)
+                if run is not None:
+                    seen.append(run)
             except Exception:  # satu run rusak tidak menghentikan run lain
                 log.exception("reconcile gagal", extra={"run_id": run_id})
+        metrics.snapshot(seen, self.clock(), True, self.cfg.cancel_grace_s)
         return True
+
+    @property
+    def is_leader(self) -> bool:
+        return self.lease is None or (self.lease.revision is not None and not self.lease.lost)
 
     async def _lead(self) -> bool:
         if self.lease is None:
@@ -65,13 +75,15 @@ class Engine:
         except LeaseConflict:
             return False
 
-    async def reconcile(self, run_id: str) -> None:
+    async def reconcile(self, run_id: str) -> Run | None:
+        """Satu run: observasi → apply. Mengembalikan state yang dibaca di awal (untuk metrik)."""
         got = await self.store.get(run_id)
         if got is None:
-            return
+            return None
         for ev in await self._observe(got[0]):
             if (await self.apply(run_id, ev)).outcome == "applied":
-                return  # state berubah: observasi sisanya basi, putaran berikut mengamati ulang
+                break  # state berubah: observasi sisanya basi, putaran berikut mengamati ulang
+        return got[0]
 
     async def _observe(self, run: Run) -> list[Event]:
         if run.status in TERMINAL:
@@ -94,6 +106,8 @@ class Engine:
     async def _status(self, run: Run) -> Event | None:
         cid = run.current.child_id
         st = await self._executor(run).status(cid)
+        if isinstance(st, ad.Transient):
+            metrics.EXECUTOR_ERRORS.labels(self._target(run), "transient").inc()
         match st:
             case ad.Succeeded(text):
                 return Event("child_succeeded", cid, output=self._output(run, text))
@@ -124,7 +138,9 @@ class Engine:
                     else:
                         await self.store.update(res.run, rev)
                 except Conflict:
+                    metrics.CAS_CONFLICTS.inc()
                     continue
+                metrics.transition(run, res.run, self.clock())
             await self._execute(res.run or run, res)
             return res
         raise Conflict(run_id)
@@ -152,18 +168,22 @@ class Engine:
             case ad.Accepted():
                 return Event("dispatch_accepted", cid)
             case ad.Rejected(error):
+                metrics.EXECUTOR_ERRORS.labels(spec.target, "rejected").inc()
                 return Event("dispatch_rejected", cid, error=error)
+        metrics.EXECUTOR_ERRORS.labels(spec.target, "transient").inc()
         return None  # Transient: R3, tick berikut kirim ulang
 
+    @staticmethod
+    def _target(run: Run) -> str:
+        return "ai" if run.current.role == "repair" else run.pipeline.steps[run.step_index].target
+
     def _executor(self, run: Run) -> ad.Executor:
-        step = run.pipeline.steps[run.step_index]
-        return self.executors["ai" if run.current.role == "repair" else step.target]
+        return self.executors[self._target(run)]
 
     def _output(self, run: Run, text: str) -> Output:
         if len(text.encode()) <= INLINE_MAX:
             return text_output(text)
-        target = "ai" if run.current.role == "repair" else run.pipeline.steps[run.step_index].target
-        return Output(ref=OutputRef(target=target, child_id=run.current.child_id), size=len(text.encode()),
+        return Output(ref=OutputRef(target=self._target(run), child_id=run.current.child_id), size=len(text.encode()),
                       sha256=hashlib.sha256(text.encode()).hexdigest())
 
     # --- body child (CONTRACTS §5) --------------------------------------------------------------------------
