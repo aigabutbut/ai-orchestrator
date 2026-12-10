@@ -6,10 +6,10 @@ Setiap butir punya **default konservatif** yang dipakai dokumen lain sampai pemi
 
 | # | Pertanyaan | Default konservatif | Memengaruhi |
 |---|---|---|---|
-| Q1 | Alur multi-langkah nyata pertama yang mana? (syarat buka parkir V5) | V5 tetap diparkir; pipeline contoh `coffeetip-agent` hanya untuk tes | PRD §2/§4, langkah 7 |
-| Q2 | Setujui D1: integrasi pelaksana lewat **gateway HTTP**, NATS hanya untuk state orkestrator? (brief menyebut "NATS-based integration" non-negotiable) | gateway HTTP (alasan TECHNICAL_DESIGN §3, §9 D1). Alternatif NATS langsung butuh: tulis ulang `request_cancel` atas KV pelaksana, baca KV `AI_JOB_STATE`/`AGENT_JOB_STATE`, 2 durable, ACL publish subject rute + `ai.control.cancel` | semua dokumen |
+| Q1 | ~~Alur nyata pertama?~~ **DIPUTUSKAN 2026-12-10:** software factory CoffeTip dipicu label issue (`examples/pipelines.json`) | — | PRD §2/§4, langkah 7 |
+| Q2 | **DIPUTUSKAN: gateway HTTP.** ~~Setujui D1:~~ integrasi pelaksana lewat **gateway HTTP**, NATS hanya untuk state orkestrator? (brief menyebut "NATS-based integration" non-negotiable) | gateway HTTP (alasan TECHNICAL_DESIGN §3, §9 D1). Alternatif NATS langsung butuh: tulis ulang `request_cancel` atas KV pelaksana, baca KV `AI_JOB_STATE`/`AGENT_JOB_STATE`, 2 durable, ACL publish subject rute + `ai.control.cancel` | semua dokumen |
 | Q3 | Retensi run terminal 30 hari cukup? | 30 hari, tanpa arsip | D2 |
-| Q4 | Siapa yang boleh approve, lewat apa? (HTTP langsung, Telegram via n8n, dashboard) | hanya key pemilik ber-scope `runs:approve`; n8n tidak memegangnya. Approve lewat Telegram = n8n memegang key approve → mengurangi arti gerbang; butuh keputusan eksplisit | D12, keamanan |
+| Q4 | **DIPUTUSKAN: tombol Telegram via n8n** (kendali di ADR 0001 §6). ~~Siapa yang boleh approve, lewat apa?~~ (HTTP langsung, Telegram via n8n, dashboard) | hanya key pemilik ber-scope `runs:approve`; n8n tidak memegangnya. Approve lewat Telegram = n8n memegang key approve → mengurangi arti gerbang; butuh keputusan eksplisit | D12, keamanan |
 | Q5 | Orkestrator boleh memakai rute cloud (`data_class: normal` + eskalasi)? | tidak di V1 (klien `orchestrator` hanya kind lokal) | F12, D1 |
 | Q6 | Gateway agent-runner hanya punya satu `GATEWAY_API_KEY` bersama n8n. Tambah tabel klien seperti gateway AI? | pakai key bersama di V1 (audit sumber hilang di sisi agent-runner); tabel klien = PR terpisah di ai-queue-worker bila diminta | keamanan |
 | Q9 | `checks_failed` (tes merah) → run `failed`, atau lanjut ke gerbang review dengan status merah? | `failed` (tidak ada percabangan di V1) | STATE_MACHINE R8 |

@@ -9,7 +9,7 @@ description = "Orkestrator alur kerja multi-langkah di atas NATS (pasangan ai-qu
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = []
+dependencies = ["pydantic>=2.11"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]

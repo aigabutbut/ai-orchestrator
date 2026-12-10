@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "pipelines": {
+    "coffeetip-factory": {
+      "steps": [
+        {"name": "architect", "target": "ai", "kind": "analysis", "timeout_s": 900,
+         "system_prompt": "Kamu architect. Dari issue GitHub berikut, tulis rencana perubahan singkat: file yang diubah, alasannya, dan tes yang perlu ditambah. Jangan menulis kode."},
+        {"name": "builder", "target": "ai", "kind": "heavy", "input_from": ["run", "architect"], "timeout_s": 1800,
+         "params": {"max_tokens": 16000},
+         "system_prompt": "Kamu builder. Tulis perubahan sesuai rencana sebagai SATU unified diff yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja, tanpa penjelasan."},
+        {"name": "qa", "target": "agent", "task": "test", "patch_from": "builder", "timeout_s": 1800, "retries": 1},
+        {"name": "security", "target": "ai", "kind": "analysis", "input_from": ["run", "builder", "qa"],
+         "timeout_s": 900,
+         "system_prompt": "Kamu security reviewer. Periksa diff berikut terhadap issue dan hasil tes. Sebutkan risiko keamanan konkret (atau 'tidak ada') dan rekomendasi: setujui / tolak."},
+        {"name": "review", "gate": "human"}
+      ]
+    }
+  }
+}

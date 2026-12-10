@@ -1,7 +1,6 @@
 # Rencana implementasi — ai-orchestrator V1
 
-**Syarat mulai:** V5 sedang **diparkir**. Langkah 1 baru dikerjakan setelah ada alur multi-langkah nyata (PRD §2)
-dan OK pemilik, termasuk keputusan D1 (OPEN_QUESTIONS Q2). Satu PR per langkah; tidak ada PR yang mencampur
+**Syarat mulai:** terpenuhi 2026-12-10 — alur nyata = factory CoffeTip, D1 dan D12 diputuskan pemilik (ADR 0001). Satu PR per langkah; tidak ada PR yang mencampur
 langkah. Setiap PR menyebut pola rujukannya (prinsip repo).
 
 Urutan dan ketergantungan:
@@ -26,7 +25,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
   `src/ai_orchestrator/models.py`, `pipelines.py`, `machine.py`, `tests/test_models.py`, `tests/test_pipelines.py`,
   `tests/test_machine.py`, `examples/pipelines.json`.
 - **Ketergantungan:** OK pemilik untuk D1/D2/D12.
-- **Tes:** satu tes per baris R1–R29 + setiap baris "transisi tidak sah" + event basi (table-driven); validasi
+- **Tes:** satu tes per baris R1–R30 + setiap baris "transisi tidak sah" + event basi (table-driven); validasi
   pipeline (setiap aturan CONTRACTS §4 punya kasus gagal); hash stabil terhadap urutan key; anggaran run;
   pola `child_id` ≤ 128 & lolos `JOB_ID_PATTERN`; properti: tidak ada urutan event yang membuat dua attempt aktif
   (tes acak sederhana, seed tetap).

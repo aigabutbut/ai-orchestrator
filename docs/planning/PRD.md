@@ -1,7 +1,7 @@
 # PRD — ai-orchestrator V1
 
-**Status:** DRAFT, hanya perencanaan. V5 **diparkir** (`docs/design.md`); implementasi baru dimulai bila syarat buka
-parkir terpenuhi dan pemilik memberi OK.
+**Status:** parkir V5 **dibuka** 2026-12-10: alur nyata pertama = software factory CoffeTip (Q1). Keputusan pemilik di
+[ADR 0001](../adr/0001-orchestrator.md).
 **Tanggal:** 2026-12-10. **Dasar:** blueprint r1 (`docs/design.md`) + pemeriksaan kode ai-queue-worker `main` @ `ac716d9`
 (v3.11.1). Definisi kanonik nama status, error code, dan field ada di [STATE_MACHINE.md](STATE_MACHINE.md) dan
 [CONTRACTS.md](CONTRACTS.md); dokumen ini merujuk ke sana.
@@ -114,13 +114,13 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 | # | Milestone | Hasil yang terlihat | Status | Rencana |
 |---|---|---|---|---|
 | 0 | Kerangka repo | repo + CI hijau | complete (PR #1) | — |
-| 1 | Spesifikasi teruji | tabel transisi + model + validasi pipeline dites, tanpa I/O | pending (diparkir) | IMPLEMENTATION_PLAN §1 |
+| 1 | Spesifikasi teruji | tabel transisi + model + validasi pipeline dites, tanpa I/O | in-progress | IMPLEMENTATION_PLAN §1 |
 | 2 | Engine tahan crash | run lanjut benar setelah crash di setiap titik (fake) | pending | §2 |
 | 3 | Bicara ke pelaksana | adapter gateway ai-queue-worker + agent-runner | pending | §3 |
 | 4 | Bisa dipicu n8n | API + image + compose | pending | §4 |
 | 5 | Izin NATS | user `aiq-orchestrator` (KV milik sendiri saja) | pending | §5 |
 | 6 | Kontrak terbukti | E2E dengan image pelaksana yang dipin | pending | §6 |
-| 7 | Dipakai nyata | 1 alur nyata, ≥ 20 run, metrik §5 terpenuhi | pending (butuh alur nyata) | §7 |
+| 7 | Dipakai nyata | factory CoffeTip, ≥ 20 run, metrik §5 terpenuhi | pending | §7 |
 
 ## 9. Pertanyaan terbuka
 

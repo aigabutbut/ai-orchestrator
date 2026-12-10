@@ -53,9 +53,14 @@ attempt aktif untuk satu langkah.
 | `grace_passed` | pemindai: `now ≥ current.cancel_deadline` | — |
 | `backoff_elapsed` | pemindai: `now ≥ current.not_before` | — |
 | `dispatch_giveup` | pemindai: fase `dispatching` lebih lama dari `DISPATCH_GIVEUP_S` | — |
+| `input_unavailable` | engine saat membangun input dispatch: output sumber (ref) tidak bisa diambil/diverifikasi | pesan error |
+| `tick` | pemindai, tiap putaran | — (hanya memicu kirim ulang idempoten; tidak pernah menulis) |
 | `cancel_request` | API | by, reason |
 | `approve` / `reject` | API (scope `runs:approve`) | by, comment |
 | `sweep` | pemindai: run terminal, `finished_at + RETENTION` lewat | — |
+
+Event waktu (`deadline_passed`, `grace_passed`, `backoff_elapsed`, `dispatch_giveup`) diperiksa ulang oleh `decide`
+terhadap `now`; terlalu dini → diabaikan.
 
 **Event basi (MUST):** setiap event `child_*`/`dispatch_*` membawa `child_id`. Bila `child_id ≠ current.child_id`
 → diabaikan (tanpa tulis). Ini satu-satunya aturan untuk hasil ganda, terlambat, atau tak berurutan.
@@ -69,7 +74,7 @@ berhasil (kecuali dicatat lain).
 |---|---|---|---|---|
 | R1 | (tidak ada) | `create` | lanjut dari langkah 0 | lihat §5 |
 | R2 | `running/dispatching` | `dispatch_accepted` | `running/waiting`, `deadline = now + timeout_s` | — |
-| R3 | `running/dispatching` | `dispatch_transient` | (tetap) | kirim ulang child_id sama setelah backoff kirim |
+| R3 | `running/dispatching` | `dispatch_transient` / `tick` | (tetap, tanpa tulis) | `tick` → kirim ulang child_id sama (idempoten) |
 | R4 | `running/dispatching` | `dispatch_rejected` | `failed` `executor_rejected` | — |
 | R5 | `running/dispatching` | `dispatch_giveup` | `needs_attention` `dispatch_stuck` | alert |
 | R6 | `running/waiting` | `child_succeeded` | simpan output → lanjut ke langkah berikut | lihat §5 |
@@ -96,6 +101,7 @@ berhasil (kecuali dicatat lain).
 | R27 | `needs_attention` | `cancel_request` | `cancelled` (history: "status child tidak pasti") | cancel child best-effort |
 | R28 | terminal | `sweep` | (key dihapus, CAS `last=rev`) | — |
 | R29 | non-terminal | `sweep` | (tetap; **run aktif tidak pernah dihapus**) | — |
+| R30 | `running/dispatching` | `input_unavailable` | `failed` `input_unavailable` | — |
 
 ### Transisi tidak sah (MUST ditolak, tanpa tulis)
 

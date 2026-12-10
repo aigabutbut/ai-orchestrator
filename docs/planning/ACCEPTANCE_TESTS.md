@@ -8,8 +8,8 @@ dengan pelaksana; hanya level E yang membuktikannya.
 
 | ID | Tes | Lulus bila |
 |---|---|---|
-| U-P1 | pipeline valid (contoh CONTRACTS §4) dimuat | model terisi, hash 64 hex |
-| U-P2 | setiap aturan CONTRACTS §4 dilanggar satu per satu (field asing, nama ganda, `input_from` ke langkah sesudahnya/agent, `patch_from` ke non-ai, `retries` 3, `timeout_s` 5, 11 langkah, hanya gate, kind cloud) | `ValueError` dengan pesan menyebut field |
+| U-P1 | pipeline valid (`examples/pipelines.json`) dimuat | model terisi, hash 64 hex |
+| U-P2 | setiap aturan CONTRACTS §4 dilanggar satu per satu (field asing, nama ganda, `input_from` ke langkah sesudahnya/agent, `patch_from` ke non-ai, `retries` 3, `timeout_s` 5, 11 langkah, hanya gate; kind cloud dicek di langkah 4 lewat `/v1/routes`) | `ValueError` dengan pesan menyebut field |
 | U-P3 | hash tidak berubah bila urutan key JSON berbeda; berubah bila nilai berubah | — |
 | U-P4 | anggaran > `MAX_RUN_BUDGET_S` | ditolak |
 | U-M1 | `child_id` untuk `run_id` terpanjang, langkah 9, attempt 3 | ≤ 128 & cocok `JOB_ID_PATTERN` |
@@ -23,10 +23,10 @@ Table-driven: satu kasus per baris STATE_MACHINE §4 dan §4 "tidak sah".
 
 | ID | Baris | Cek tambahan |
 |---|---|---|
-| T-R1..T-R29 | R1..R29 | state baru, aksi, `history` +1 baris, `error.code` sesuai §9 |
+| T-R1..T-R30 | R1..R30 | state baru, aksi, `history` +1 baris, `error.code` sesuai §9 |
 | T-INV1..T-INV6 | tabel "transisi tidak sah" | tidak ada state baru (None), respons sesuai |
 | T-STALE | event `child_*` dengan child_id basi di setiap fase | None |
-| T-PROP | 10.000 urutan event acak (seed tetap) | tidak pernah ada attempt baru saat fase `waiting`/`stopping`/`dispatching`; status terminal tidak pernah berubah kecuali `sweep` |
+| T-PROP | 2.000 urutan × 25 event acak (seed tetap) | tidak pernah ada attempt baru saat fase `waiting`/`stopping`/`dispatching`; status terminal tidak pernah berubah kecuali `sweep` |
 | T-RETRY | backoff attempt 1..3 dengan RNG tetap | `not_before` dalam [d/2, d]; tak pernah > `RETRY_MAX_S` |
 | T-LATE | `stopping` + `child_succeeded` | output diterima, lanjut (R13) |
 
@@ -51,7 +51,7 @@ Table-driven: satu kasus per baris STATE_MACHINE §4 dan §4 "tidak sah".
 | FS-15 | pipeline berubah | F | run lama memakai snapshot H1 walau loader memuat H2 / pipeline dihapus |
 | FS-16 | submit ganda | F + N + E | 200 identik; 409 beda; 20 create bersamaan → 1 record |
 | FS-17 | ref hasil kedaluwarsa | F + E | E: hasil besar, hapus pesan dari stream (admin) → `failed input_unavailable`, tanpa child langkah berikut |
-| FS-18 | data sensitif | U + E | U: kind cloud ditolak loader; E: klien `orchestrator` POST kind cloud → 403 → `failed executor_rejected`; stream `jobs.ai.cloud.>` kosong |
+| FS-18 | data sensitif | U + E | U: `data_class` hanya `sensitive`/`normal`, tidak bisa diubah; E: klien `orchestrator` POST kind cloud → 403 → `failed executor_rejected`; stream `jobs.ai.cloud.>` kosong |
 
 ## 4. Tes integrasi NATS (langkah 2, level N)
 
