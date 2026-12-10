@@ -11,7 +11,7 @@ n8n ──HTTP Bearer──▶ ai-orchestrator (1 container, VM 100)
                       ├─ engine    : pemindai + decide() + aksi           (leader saja)
                       ├─ store     : KV ORCH_RUNS (CAS)                   ─▶ NATS JetStream (stack 1)
                       ├─ lease     : KV ORCH_LEADER (KvLease, disalin)    ─▶ NATS JetStream
-                      └─ adapters  : ai   ──HTTP──▶ gateway ai-queue-worker :8088 ─▶ NATS ─▶ worker
+                      └─ adapters  : ai   ──HTTP──▶ gateway ai-queue-worker :8091 ─▶ NATS ─▶ worker
                                      agent──HTTP──▶ gateway agent-runner   :8089 ─▶ NATS ─▶ runner
 ```
 

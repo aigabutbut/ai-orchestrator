@@ -34,7 +34,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR (tidak ada runtime).
 - **Di luar cakupan:** KV, HTTP, adapter, API.
 
-## 2. Store + engine (dengan fake) — SEDANG
+## 2. Store + engine (dengan fake) — SELESAI (PR #5, #6)
 
 - **Cakupan:** `RunStore` di atas JetStream KV (create, get, update CAS, list non-terminal, delete CAS);
   salinan `KvLease`; `Engine` (putaran pemindai: lease → list → observe → decide → CAS → aksi; retry CAS maks 5×;
@@ -51,7 +51,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR.
 - **Di luar cakupan:** HTTP gateway nyata, API.
 
-## 3. Adapter gateway
+## 3. Adapter gateway — SEDANG
 
 - **Cakupan:** `AiGateway`, `AgentGateway` (CONTRACTS §5–6) memakai `httpx`; pemetaan kode HTTP/status →
   hasil bertipe; `fetch_output` + verifikasi sha256; key dari file.

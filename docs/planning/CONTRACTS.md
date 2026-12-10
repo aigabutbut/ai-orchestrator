@@ -113,7 +113,11 @@ memengaruhi run yang sudah dibuat; run baru memakai definisi baru (hash baru).
 
 ## 5. Kontrak child (orkestrator → gateway pelaksana)
 
-### 5.1 Langkah `ai` → gateway ai-queue-worker (`AI_GATEWAY_URL`, mis. `http://192.168.18.175:8088`)
+### 5.1 Langkah `ai` → gateway ai-queue-worker (`AI_GATEWAY_URL` = gateway heavy `http://192.168.18.175:8091`)
+
+Gateway heavy dipakai karena `LLM_MAX_TOKENS_CAP` = 16384 (stack 2, dicek 2026-12-10); gateway :8088 memakai
+default 4096 sehingga `max_tokens` 16000 builder/technician ditolak 400 → `failed executor_rejected`. Semua kind
+(`analysis`, `heavy`, dst.) bisa dikirim lewat gateway mana pun karena `ROUTES_JSON` sama.
 
 `POST /v1/jobs` (body = `JobRequest` schema 3):
 
@@ -176,6 +180,15 @@ fetch_output(ref) -> text | Missing | Transient(error)
 | Retry internal | ya (HTTP per delivery + `MAX_PROCESSING_ATTEMPTS`) | ya (`MAX_ATTEMPTS`) |
 
 Adapter tidak me-retry sendiri; semua retry diputuskan engine (Transient → backoff kirim, child_id sama).
+
+Pemetaan HTTP (langkah 3, `adapters.py`; bentuk respons `job_view`/`run_view` @ eedd8aa):
+
+| Operasi | Respons → hasil |
+|---|---|
+| dispatch | 200/202 → `Accepted`; 4xx selain 408/429 → `Rejected` (body/kebijakan/key salah, deterministik); 408/429/5xx/jaringan → `Transient` |
+| status | 404 / `unknown` → `Missing`; `queued`/`processing`/`running`/`retry_wait` → `Pending`; `completed` → `Succeeded` (AI: `result.output`; agent `passed=true`: JSON `{passed, summary, commit}`) / `ChecksFailed(summary)` (agent `passed=false`); `completed` tanpa `result` (ref hilang) → `Failed`; `failed` → `Failed(error)`; `cancelled` → `Cancelled`; kode lain / status tak dikenal → `Transient` + log |
+| cancel | 200 → `Cancelled`; 202 → `Cancelling`; 409 → `AlreadyTerminal`; lainnya (termasuk 403 `cancel_disabled`) → `Transient` + log |
+| fetch_output | `Succeeded` → teks; `Transient` → `Transient`; lainnya → `Missing` (engine memverifikasi sha256) |
 
 ## 7. NATS: subject, bucket, izin
 
