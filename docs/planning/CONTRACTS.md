@@ -10,7 +10,7 @@ Kanonik untuk API, schema pipeline, model run, kontrak child, adapter, dan izin 
 |---|---|---|
 | `run_id` | `^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$` | dari klien (disarankan: id eksekusi n8n) atau UUID hex dari server |
 | nama pipeline / langkah | `^[a-z][a-z0-9-]{0,31}$` | |
-| `child_id` | `o-<run_id>-<step_index>-<attempt>` | maks 89 karakter; lolos `JOB_ID_PATTERN` pelaksana `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$` |
+| `child_id` | `o-<run_id>-<step_index>-<attempt>`; putaran perbaikan n: `…-t<n>-<attempt>` (technician) / `…-q<n>-<attempt>` (agent ulang) | maks 92 karakter; lolos `JOB_ID_PATTERN` pelaksana `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$` |
 
 `child_id` **deterministik**: kiriman ulang untuk attempt yang sama selalu memakai id yang sama (idempotent consumer).
 
@@ -21,6 +21,7 @@ Auth: `Authorization: Bearer <key>` (RFC 6750), dibandingkan `hmac.compare_diges
 
 ```json
 {"n8n": {"key_sha256": "<hex>", "scopes": ["runs:write"]},
+ "n8n-approve": {"key_sha256": "<hex>", "scopes": ["runs:approve"]},
  "owner": {"key_sha256": "<hex>", "scopes": ["runs:write", "runs:approve"]}}
 ```
 
@@ -58,15 +59,15 @@ Body `input` (extra=forbid): `{"text": str (1..65536 karakter), "repo"?: "<owner
   "schema_version": 1,
   "run_id": "n8n-12345",
   "fingerprint": "<sha256>",
-  "pipeline": {"name": "coffeetip-agent", "hash": "<sha256 canonical>", "schema_version": 1,
+  "pipeline": {"name": "coffeetip-factory", "hash": "<sha256 canonical>", "schema_version": 1,
                "steps": [ /* snapshot persis definisi langkah saat create */ ]},
   "input": {"text": "...", "repo": "aigabutbut/coffeetip", "ref": "main"},
   "data_class": "sensitive",
   "status": "running",
   "step_index": 1,
   "current": {"attempt": 1, "child_id": "o-n8n-12345-1-1", "phase": "waiting",
-              "accepted_at": "...", "deadline": "...", "not_before": null, "cancel_deadline": null,
-              "dispatch_first_at": "...", "last_error": null},
+              "accepted_at": 1765400000.0, "deadline": 1765400900.0, "not_before": null, "cancel_deadline": null,
+              "dispatch_first_at": 1765399999.0, "last_error": null},
   "outputs": {"architect": {"text": "...", "ref": null, "size": 812, "sha256": "<hex>"}},
   "decision": null,
   "error": null,
@@ -76,6 +77,7 @@ Body `input` (extra=forbid): `{"text": str (1..65536 karakter), "repo"?: "<owner
 }
 ```
 
+- Semua waktu = epoch detik (float), seperti `lease_until` ai-queue-worker.
 - `history` = jejak audit **durable** (ikut CAS bersama state), dibatasi 200 baris terakhir; baris `create`,
   `approve`/`reject`, `cancel_request` dan transisi ke terminal **tidak pernah** dipangkas.
 - `outputs[step].text` diisi bila ≤ `INLINE_OUTPUT_MAX` (32 KB). Lebih besar → `text: null`,
@@ -86,15 +88,8 @@ Body `input` (extra=forbid): `{"text": str (1..65536 karakter), "repo"?: "<owner
 
 ## 4. Schema pipeline (`PIPELINES_FILE`)
 
-```json
-{"schema_version": 1,
- "pipelines": {
-  "coffeetip-agent": {"steps": [
-    {"name": "architect", "target": "ai", "kind": "heavy", "system_prompt": "...", "input_from": "run",
-     "params": {"max_tokens": 4000}, "timeout_s": 900, "retries": 0},
-    {"name": "qa", "target": "agent", "task": "test", "patch_from": "architect", "timeout_s": 1800},
-    {"name": "review", "gate": "human"}
-  ]}}}
+```text
+Contoh lengkap (factory CoffeTip, 5 langkah): examples/pipelines.json
 ```
 
 Validasi (pydantic, `extra="forbid"` di semua level; gagal = service tidak start):
@@ -103,8 +98,9 @@ Validasi (pydantic, `extra="forbid"` di semua level; gagal = service tidak start
 |---|---|
 | `schema_version` | `1` |
 | `steps` | 1..10 langkah, nama unik, minimal satu langkah non-gate |
-| `target: "ai"` | `kind` (pola kind ai-queue-worker `^[a-z][a-z0-9-]{1,31}$`, **bukan** rute cloud), `system_prompt?` (≤ 16 KB), `input_from` = `"run"` (default) atau nama langkah `ai` **sebelumnya**, `params?` ⊆ {`temperature`, `top_p`, `max_tokens`} |
-| `target: "agent"` | `task` ∈ {`check`, `test`, `audit`}, `patch_from?` = nama langkah `ai` sebelumnya |
+| `target: "ai"` | `kind` (pola kind ai-queue-worker `^[a-z][a-z0-9-]{1,31}$`; rute cloud ditolak lewat `/v1/routes` di langkah 4 dan klien gateway), `system_prompt?` (≤ 16 KB), `input_from` = daftar 1..10 berisi `"run"` (default `["run"]`) atau nama langkah otomatis (`ai`/`agent`) **sebelumnya**, `params?` ⊆ {`temperature`, `top_p`, `max_tokens`} |
+| `target: "agent"` | `task` ∈ {`check`, `test`, `audit`}, `patch_from?` = langkah `ai` atau technician sebelumnya, `repair?` (di bawah) |
+| `repair` | `{name, kind, system_prompt?, params?, timeout_s, retries (0..2), max_rounds (1..3)}`; butuh `patch_from`; `name` unik di pipeline dan bisa dirujuk langkah sesudahnya (= diff terakhir, fallback ke `patch_from` langkah agent) |
 | `gate: "human"` | tanpa field lain |
 | `timeout_s` | 10..86400, wajib untuk langkah otomatis |
 | `retries` | 0..2, default 0 |
@@ -123,11 +119,16 @@ memengaruhi run yang sudah dibuat; run baru memakai definisi baru (hash baru).
 
 ```json
 {"schema_version": 3, "job_id": "<child_id>", "kind": "<step.kind>",
- "system_prompt": "<step.system_prompt>", "prompt": "<input.text atau outputs[input_from].text>",
+ "system_prompt": "<step.system_prompt>", "prompt": "<gabungan input_from, lihat di bawah>",
  "params": {...}, "data_class": "<run.data_class>",
  "metadata": {"orchestrator_run": "<run_id>", "step": "<name>", "attempt": 1}}
 ```
 
+- `prompt` = setiap sumber `input_from` berurutan sebagai blok `## <sumber>\n<teks>` dipisah baris kosong
+  (`"run"` → `## input` berisi `input.text`; langkah agent → teks JSON `{passed, summary, commit}`).
+- Technician (child role `repair`) memakai kontrak yang sama dengan `kind`/`system_prompt`/`params` dari blok
+  `repair`; `prompt` = `## input` (input.text) + `## diff` (diff terakhir: technician sebelumnya atau `patch_from`)
+  + `## hasil <langkah agent>` (`current.last_error`, ringkasan tes merah).
 - Klien gateway khusus `orchestrator` di `GATEWAY_CLIENTS_JSON` dengan `kinds: ["*"]` (**lokal saja**) → kind cloud
   ditolak 403 oleh gateway walau pipeline salah (pertahanan kedua). `source_client` ditimpa gateway.
 - `routing` (eskalasi cloud) **tidak** dikirim di V1.
@@ -145,7 +146,7 @@ memengaruhi run yang sudah dibuat; run baru memakai definisi baru (hash baru).
 
 ```json
 {"schema_version": 1, "job_id": "<child_id>", "repo": "<input.repo>", "ref": "<input.ref|main>",
- "task": "<step.task>", "patch": "<outputs[patch_from].text>|null",
+ "task": "<step.task>", "patch": "<diff terakhir: outputs[technician] bila putaran > 0, selain itu outputs[patch_from]>|null",
  "metadata": {"orchestrator_run": "<run_id>", "step": "<name>", "attempt": 1}}
 ```
 

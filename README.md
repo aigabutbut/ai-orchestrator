@@ -3,7 +3,8 @@
 Orkestrator alur kerja **multi-langkah** di atas NATS JetStream untuk homelab AI, pasangan
 [ai-queue-worker](https://github.com/aigabutbut/ai-queue-worker).
 
-> **Status: diparkir** sampai ada alur multi-langkah nyata (syaratnya di desain). Belum ada kode service. Desain lengkap: [docs/design.md](docs/design.md).
+> **Status: langkah 1** (spesifikasi teruji: model, validasi pipeline, state machine). Belum ada service.
+> Alur pertama: software factory CoffeTip. Rencana: [docs/planning/](docs/planning/PRD.md), keputusan: [ADR 0001](docs/adr/0001-orchestrator.md).
 
 ## Apa
 

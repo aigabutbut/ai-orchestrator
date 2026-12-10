@@ -1,10 +1,11 @@
 # Desain ai-orchestrator (r1)
 
-**Status:** DIPARKIR (2026-12-10, keputusan user). Belum ada alur multi-langkah nyata yang butuh orkestrator;
-kerangka (langkah 0) saja yang ada. **Dibuka lagi bila** ada satu alur nyata ≥ 2 langkah lintas pelaksana yang
-butuh state tahan restart, retry/cancel per langkah, atau gerbang manusia, dan tidak wajar ditangani n8n. Saat
-itu lanjut ke langkah 1 dengan alur tersebut sebagai pipeline contoh.
-Sebelumnya: RANCANGAN. Implementasi tiap langkah dimulai setelah OK pemilik. Repo dibuat 2026-12-10
+**Status:** PARKIR DIBUKA (2026-12-10, keputusan user): alur nyata pertama = **software factory CoffeTip**
+(issue berlabel → architect → builder → qa → security → review manusia). Langkah 1 dikerjakan. Rencana yang
+berlaku sekarang: [docs/planning/](planning/PRD.md) dan [ADR 0001](adr/0001-orchestrator.md); dokumen r1 ini
+disimpan sebagai sejarah.
+Sebelumnya: DIPARKIR (syarat buka: alur nyata ≥ 2 langkah lintas pelaksana yang butuh state tahan restart,
+retry/cancel per langkah, atau gerbang manusia). Sebelumnya lagi: RANCANGAN. Implementasi tiap langkah dimulai setelah OK pemilik. Repo dibuat 2026-12-10
 (publik).
 **Asal:** keputusan user 2026-12-10: "mulai rancang V5 jadikan service terpisah dengan repo yg terpisah" +
 keputusan sebelumnya "n8n gak usah di gantikan … nnt kedepan hermes kanban dan openbot pun bisa jadi bagian dari
@@ -138,6 +139,8 @@ Langkah 1–4 bisa dikerjakan tanpa homelab. Langkah 5 dan 6 butuh langkah 3. Ro
 - Hermes kanban / openbot / OpenClaw belum dipelajari: adapter-nya tidak dirancang sekarang.
 
 ## Log perubahan
+- 2026-12-10: **parkir dibuka** — user memilih software factory CoffeTip sebagai alur nyata pertama, D1 (gateway
+  HTTP), D12 (approve lewat Telegram via n8n). Langkah 1 = ADR 0001 + model + validasi pipeline + `decide()`.
 - 2026-12-10: **diparkir** setelah PR #1 (kerangka) merge. Alasan: agent dispatch n8n idle sejak 2026-12-03,
   pabrik CoffeTip sudah jalan di n8n; tanpa alur nyata, langkah 1–7 berisiko jadi kode tanpa pemakai.
 - 2026-12-10: r1, dari desain ALC Langkah 11 + keputusan user (service & repo terpisah, n8n tetap, pola teruji).

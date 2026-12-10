@@ -120,4 +120,5 @@ Rincian per skenario: [RELIABILITY_AND_SECURITY.md](RELIABILITY_AND_SECURITY.md)
 | D11 (SHOULD) | tanpa run deadline | run bisa retry tanpa batas waktu | anggaran waktu divalidasi statis saat load pipeline | tanpa timer baru | kecil | naik | Tidak |
 | D12 (MUST) | Bearer satu key | n8n bisa approve sendiri | scope `runs:write` / `runs:approve` | gerbang manusia bermakna | kecil | naik | Ya (siapa pemegang key approve) |
 | D13 (MUST) | Langkah 0 "buat repo" | repo sudah ada (PR #1 merged) | langkah 0 = selesai | — | — | — | Tidak |
+| D15 (MUST, keputusan pemilik) | linier tanpa loop | qa merah = run gagal; factory butuh perbaikan otomatis | blok `repair` (technician) di langkah agent, loop maks `max_rounds` | pola Step Functions Catch → perbaikan → kembali dengan penghitung | +2 baris tabel, +2 field `current` | naik (lebih banyak run selesai), dibatasi anggaran | Sudah (2026-12-10) |
 | D14 (SHOULD) | Langkah 5: ACL publish subject rute, durable `AI_JOBS`/`AGENT_JOBS` | tidak dibutuhkan setelah D1 | Langkah 5: user NATS untuk KV sendiri + skrip buat bucket | izin minimum | turun | naik | Tidak |
