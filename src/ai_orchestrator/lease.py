@@ -1,4 +1,4 @@
-# Disalin apa adanya dari aigabutbut/ai-queue-worker src/ai_common/lease.py @ ac716d9 (tanpa import lintas repo).
+# Disalin apa adanya dari aigabutbut/ai-queue-worker src/ai_common/lease.py @ eedd8aa (tanpa import lintas repo).
 # Ubah hanya bila sumber berubah; tes: tests/test_lease.py (salinan tes asli).
 """Lease di JetStream KV dengan CAS: klaim, renew, ambil alih yang kedaluwarsa, release (Langkah 8a, ADR 0001).
 
@@ -27,7 +27,11 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
-from nats.js.errors import KeyNotFoundError, KeyWrongLastSequenceError
+from nats.js.errors import BadRequestError, KeyNotFoundError, KeyWrongLastSequenceError
+
+# nats-py menerjemahkan revisi basi ke KeyWrongLastSequenceError hanya di create/update; `delete(last=)` basi
+# (termasuk key sudah hilang) sampai sebagai BadRequestError err_code 10071 (terbukti e2e nats-server 2.12.7).
+WRONG_LAST_SEQUENCE = 10071
 
 
 class LeaseKV(Protocol):
@@ -114,5 +118,8 @@ class KvLease:
             await self._kv.delete(self.key, last=self.revision)
         except (KeyWrongLastSequenceError, KeyNotFoundError):
             pass
+        except BadRequestError as exc:
+            if exc.err_code != WRONG_LAST_SEQUENCE:
+                raise
         finally:
             self.revision = None
