@@ -1,0 +1,135 @@
+{
+ "schema_version": 1,
+ "pipelines": {
+  "coffeetip-factory": {
+   "steps": [
+    {
+     "name": "architect",
+     "target": "ai",
+     "kind": "analysis",
+     "timeout_s": 900,
+     "system_prompt": "Kamu architect. Dari issue GitHub berikut, tulis rencana perubahan singkat: file yang diubah, alasannya, dan tes yang perlu ditambah. Jangan menulis kode.",
+     "retries": 1,
+     "fallback_kind": "cloud-analysis"
+    },
+    {
+     "name": "builder",
+     "target": "ai",
+     "kind": "heavy",
+     "input_from": [
+      "run",
+      "architect"
+     ],
+     "timeout_s": 1800,
+     "params": {
+      "max_tokens": 16000
+     },
+     "system_prompt": "Kamu builder. Tulis perubahan sesuai rencana sebagai SATU unified diff yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja, tanpa penjelasan.",
+     "retries": 1,
+     "fallback_kind": "cloud-analysis"
+    },
+    {
+     "name": "qa",
+     "target": "agent",
+     "task": "test",
+     "patch_from": "builder",
+     "timeout_s": 1800,
+     "retries": 1,
+     "repair": {
+      "name": "technician",
+      "kind": "heavy",
+      "timeout_s": 1800,
+      "max_rounds": 2,
+      "params": {
+       "max_tokens": 16000
+      },
+      "system_prompt": "Kamu technician. Tes gagal untuk diff berikut. Dari issue, diff lama, dan ringkasan tes, tulis SATU unified diff baru yang lengkap (menggantikan diff lama, bukan tambahan di atasnya) yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja.",
+      "retries": 1,
+      "fallback_kind": "cloud-analysis"
+     }
+    },
+    {
+     "name": "security",
+     "target": "ai",
+     "kind": "analysis",
+     "input_from": [
+      "run",
+      "technician",
+      "qa"
+     ],
+     "timeout_s": 900,
+     "system_prompt": "Kamu security reviewer. Periksa diff berikut terhadap issue dan hasil tes. Sebutkan risiko keamanan konkret (atau 'tidak ada') dan rekomendasi: setujui / tolak.",
+     "retries": 1,
+     "fallback_kind": "cloud-analysis"
+    },
+    {
+     "name": "review",
+     "gate": "human"
+    }
+   ]
+  },
+  "coffeetip-factory-cloud": {
+   "steps": [
+    {
+     "name": "architect",
+     "target": "ai",
+     "kind": "cloud-analysis",
+     "timeout_s": 900,
+     "system_prompt": "Kamu architect. Dari issue GitHub berikut, tulis rencana perubahan singkat: file yang diubah, alasannya, dan tes yang perlu ditambah. Jangan menulis kode.",
+     "retries": 1
+    },
+    {
+     "name": "builder",
+     "target": "ai",
+     "kind": "cloud-analysis",
+     "input_from": [
+      "run",
+      "architect"
+     ],
+     "timeout_s": 1800,
+     "params": {
+      "max_tokens": 16000
+     },
+     "system_prompt": "Kamu builder. Tulis perubahan sesuai rencana sebagai SATU unified diff yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja, tanpa penjelasan.",
+     "retries": 1
+    },
+    {
+     "name": "qa",
+     "target": "agent",
+     "task": "test",
+     "patch_from": "builder",
+     "timeout_s": 1800,
+     "retries": 1,
+     "repair": {
+      "name": "technician",
+      "kind": "cloud-analysis",
+      "timeout_s": 1800,
+      "max_rounds": 2,
+      "params": {
+       "max_tokens": 16000
+      },
+      "system_prompt": "Kamu technician. Tes gagal untuk diff berikut. Dari issue, diff lama, dan ringkasan tes, tulis SATU unified diff baru yang lengkap (menggantikan diff lama, bukan tambahan di atasnya) yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja.",
+      "retries": 1
+     }
+    },
+    {
+     "name": "security",
+     "target": "ai",
+     "kind": "cloud-analysis",
+     "input_from": [
+      "run",
+      "technician",
+      "qa"
+     ],
+     "timeout_s": 900,
+     "system_prompt": "Kamu security reviewer. Periksa diff berikut terhadap issue dan hasil tes. Sebutkan risiko keamanan konkret (atau 'tidak ada') dan rekomendasi: setujui / tolak.",
+     "retries": 1
+    },
+    {
+     "name": "review",
+     "gate": "human"
+    }
+   ]
+  }
+ }
+}
