@@ -98,9 +98,9 @@ Validasi (pydantic, `extra="forbid"` di semua level; gagal = service tidak start
 |---|---|
 | `schema_version` | `1` |
 | `steps` | 1..10 langkah, nama unik, minimal satu langkah non-gate |
-| `target: "ai"` | `kind` (pola kind ai-queue-worker `^[a-z][a-z0-9-]{1,31}$`; rute cloud ditolak lewat `/v1/routes` di langkah 4 dan klien gateway), `system_prompt?` (≤ 16 KB), `input_from` = daftar 1..10 berisi `"run"` (default `["run"]`) atau nama langkah otomatis (`ai`/`agent`) **sebelumnya**, `params?` ⊆ {`temperature`, `top_p`, `max_tokens`} |
+| `target: "ai"` | `kind` (pola kind ai-queue-worker `^[a-z][a-z0-9-]{1,31}$`; rute cloud ditolak lewat `/v1/routes` di langkah 4 dan klien gateway), `system_prompt?` (≤ 16 KB), `input_from` = daftar 1..10 berisi `"run"` (default `["run"]`) atau nama langkah otomatis (`ai`/`agent`) **sebelumnya**, `params?` ⊆ {`temperature`, `top_p`, `max_tokens`}, `fallback_kind?` (rute cloud; butuh `retries ≥ 1`, beda dari `kind`; hanya berlaku di run `data_class: normal`, lihat di bawah) |
 | `target: "agent"` | `task` ∈ {`check`, `test`, `audit`}, `patch_from?` = langkah `ai` atau technician sebelumnya, `repair?` (di bawah) |
-| `repair` | `{name, kind, system_prompt?, params?, timeout_s, retries (0..2), max_rounds (1..3)}`; butuh `patch_from`; `name` unik di pipeline dan bisa dirujuk langkah sesudahnya (= diff terakhir, fallback ke `patch_from` langkah agent) |
+| `repair` | `{name, kind, system_prompt?, params?, timeout_s, retries (0..2), max_rounds (1..3), fallback_kind?}`; butuh `patch_from`; `name` unik di pipeline dan bisa dirujuk langkah sesudahnya (= diff terakhir, fallback ke `patch_from` langkah agent) |
 | `gate: "human"` | tanpa field lain |
 | `timeout_s` | 10..86400, wajib untuk langkah otomatis |
 | `retries` | 0..2, default 0 |
@@ -130,6 +130,10 @@ default 4096 sehingga `max_tokens` 16000 builder/technician ditolak 400 → `fai
 
 - `prompt` = setiap sumber `input_from` berurutan sebagai blok `## <sumber>\n<teks>` dipisah baris kosong
   (`"run"` → `## input` berisi `input.text`; langkah agent → teks JSON `{passed, summary, commit}`).
+- **Fallback cloud** (Q5): bila langkah punya `fallback_kind` dan run `data_class: normal`, attempt 1 dikirim ke
+  `kind` lokal + `"routing": {"escalate_on_fail": true}` (worker mengoper jawaban terpotong ke rute cloud dalam job
+  yang sama); attempt ≥ 2 (retry setelah gagal/timeout) dikirim ke `fallback_kind` tanpa `routing`, dengan
+  `metadata.fallback_from = <kind>`. Run `sensitive` mengabaikan `fallback_kind`.
 - Technician (child role `repair`) memakai kontrak yang sama dengan `kind`/`system_prompt`/`params` dari blok
   `repair`; `prompt` = `## input` (input.text) + `## diff` (diff terakhir: technician sebelumnya atau `patch_from`)
   + `## hasil <langkah agent>` (`outputs[<langkah agent>]` = ringkasan tes merah, disimpan R31).

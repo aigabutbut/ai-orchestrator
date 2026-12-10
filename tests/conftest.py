@@ -23,9 +23,10 @@ def snapshot(steps: list[dict] | None = None, name: str = "p"):
     return parse_pipelines({"schema_version": 1, "pipelines": {name: {"steps": steps}}}, **LIMITS)[name]
 
 
-def start(steps: list[dict] | None = None, run_id: str = "r1", cfg: Config | None = None):
+def start(steps: list[dict] | None = None, run_id: str = "r1", cfg: Config | None = None,
+          data_class: str = "sensitive"):
     snap = snapshot(steps)
     inp = RunInput(text="issue #1: tambah tombol", repo="aigabutbut/coffeetip", ref="main")
-    fp = fingerprint(snap, inp.model_dump(exclude_none=True), "sensitive")
-    return new_run(run_id=run_id, pipeline=snap, input_=inp, data_class="sensitive", fingerprint=fp, now=NOW,
+    fp = fingerprint(snap, inp.model_dump(exclude_none=True), data_class)
+    return new_run(run_id=run_id, pipeline=snap, input_=inp, data_class=data_class, fingerprint=fp, now=NOW,
                    cfg=cfg or Config())

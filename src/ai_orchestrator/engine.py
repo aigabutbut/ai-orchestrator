@@ -209,6 +209,12 @@ class Engine:
     def _ai_body(run: Run, spec, prompt: str, meta: dict) -> dict:
         body = {"schema_version": 3, "job_id": run.current.child_id, "kind": spec.kind, "prompt": prompt,
                 "data_class": run.data_class, "metadata": meta}
+        if spec.fallback_kind and run.data_class == "normal":  # run sensitive tidak pernah ke cloud
+            if run.current.attempt > 1:
+                body["kind"] = spec.fallback_kind  # retry (lokal gagal/timeout) -> rute cloud
+                meta["fallback_from"] = spec.kind
+            else:
+                body["routing"] = {"escalate_on_fail": True}  # jawaban terpotong -> worker oper ke cloud
         if spec.system_prompt is not None:
             body["system_prompt"] = spec.system_prompt
         if spec.params is not None:

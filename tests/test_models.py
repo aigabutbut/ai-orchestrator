@@ -34,3 +34,15 @@ def test_data_class_only_known_values():
     data["data_class"] = "public"
     with pytest.raises(ValidationError):
         Run.model_validate(data)
+
+
+def test_fallback_kind_needs_retry_and_other_kind():
+    import pytest as _pt
+
+    from ai_orchestrator.models import AiStep
+    base = {"name": "a", "target": "ai", "kind": "analysis", "timeout_s": 60}
+    assert AiStep(**base, retries=1, fallback_kind="cloud-analysis").fallback_kind == "cloud-analysis"
+    with _pt.raises(ValueError, match="retries"):
+        AiStep(**base, fallback_kind="cloud-analysis")
+    with _pt.raises(ValueError, match="beda"):
+        AiStep(**base, retries=1, fallback_kind="analysis")

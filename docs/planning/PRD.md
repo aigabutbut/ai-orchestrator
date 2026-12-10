@@ -70,7 +70,7 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 | F9 | Gerbang manusia: approve/reject dengan scope key terpisah + jejak audit (siapa, kapan, komentar) | MUST |
 | F10 | Dua adapter: ai-queue-worker dan agent-runner, lewat gateway HTTP masing-masing | MUST (butuh OK pemilik, TECHNICAL_DESIGN §9 D1) |
 | F11 | Mapping input/output antar-langkah (`input_from`, `patch_from`); output besar disimpan sebagai referensi | MUST |
-| F12 | `data_class` default `sensitive`, tidak bisa diturunkan; V1 tidak memakai rute cloud | MUST |
+| F12 | `data_class` default `sensitive`, tidak bisa diturunkan setelah run dibuat; rute cloud hanya untuk run `normal` lewat `fallback_kind` (Q5, 2026-12-10) | MUST |
 | F13 | HTTP API Bearer: create/get/cancel/approve/reject + `/healthz` | MUST |
 | F14 | Satu leader aktif (lease KV); kebenaran tetap dari CAS per run | MUST (replika standby: SHOULD) |
 | F15 | Metrics Prometheus + log terstruktur + alert lewat Gatus | SHOULD |
@@ -95,7 +95,7 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 - Autoscaler; deploy/merge otomatis.
 - Adapter n8n, Hermes kanban, OpenClaw, OpenBot — LATER, bukan dependensi.
 - LLM yang memutuskan transisi state — state machine deterministik.
-- Rute cloud / eskalasi lokal→cloud dari orkestrator — LATER (keputusan kebijakan, OPEN_QUESTIONS Q5).
+- ~~Rute cloud / eskalasi lokal→cloud dari orkestrator~~ — ditarik ke V1 sebagai fallback opt-in (OPEN_QUESTIONS Q5).
 - Event sourcing penuh dan event `ai.events.run.*` — LATER (belum ada pembaca; audit cukup di record run).
 - Saga/kompensasi — LATER.
 - Callback/webhook hasil ke n8n — LATER (n8n polling dulu).

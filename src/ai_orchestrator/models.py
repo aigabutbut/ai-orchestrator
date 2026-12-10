@@ -33,6 +33,15 @@ class _Strict(BaseModel):
 # --- pipeline -----------------------------------------------------------------------------------------------
 
 
+def _check_fallback(step):
+    if step.fallback_kind is not None:
+        if step.retries < 1:
+            raise ValueError(f"{step.name}.fallback_kind butuh retries >= 1 (fallback dipakai di retry)")
+        if step.fallback_kind == step.kind:
+            raise ValueError(f"{step.name}.fallback_kind harus beda dari kind")
+    return step
+
+
 class AiParams(_Strict):
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
@@ -48,6 +57,14 @@ class AiStep(_Strict):
     params: AiParams | None = None
     timeout_s: int = Field(ge=10, le=86400)
     retries: int = Field(default=0, ge=0, le=2)
+    # Fallback cloud (OPEN_QUESTIONS Q5, diputuskan 2026-12-10): hanya untuk run `data_class: normal`. Attempt pertama
+    # tetap lokal (+ `routing.escalate_on_fail`: jawaban terpotong dioper worker ke cloud dalam job yang sama); retry
+    # (gagal/timeout, mis. PC mati) memakai kind ini. Run `sensitive` mengabaikannya (tidak pernah ke cloud).
+    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)
+
+    @model_validator(mode="after")
+    def _fallback_needs_retry(self) -> AiStep:
+        return _check_fallback(self)
 
 
 class Repair(_Strict):
@@ -65,6 +82,14 @@ class Repair(_Strict):
     timeout_s: int = Field(ge=10, le=86400)
     retries: int = Field(default=0, ge=0, le=2)
     max_rounds: int = Field(ge=1, le=3)
+    # Fallback cloud (OPEN_QUESTIONS Q5, diputuskan 2026-12-10): hanya untuk run `data_class: normal`. Attempt pertama
+    # tetap lokal (+ `routing.escalate_on_fail`: jawaban terpotong dioper worker ke cloud dalam job yang sama); retry
+    # (gagal/timeout, mis. PC mati) memakai kind ini. Run `sensitive` mengabaikannya (tidak pernah ke cloud).
+    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)
+
+    @model_validator(mode="after")
+    def _fallback_needs_retry(self) -> Repair:
+        return _check_fallback(self)
 
 
 class AgentStep(_Strict):
