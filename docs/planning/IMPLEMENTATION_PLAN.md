@@ -51,7 +51,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR.
 - **Di luar cakupan:** HTTP gateway nyata, API.
 
-## 3. Adapter gateway — SEDANG
+## 3. Adapter gateway — SELESAI (PR #7)
 
 - **Cakupan:** `AiGateway`, `AgentGateway` (CONTRACTS §5–6) memakai `httpx`; pemetaan kode HTTP/status →
   hasil bertipe; `fetch_output` + verifikasi sha256; key dari file.
@@ -64,7 +64,7 @@ PR #1 (merged 2026-12-09): paket 0.0.1, CI ruff + pytest (py3.11–3.13), README
 - **Rollback:** revert PR.
 - **Di luar cakupan:** adapter n8n/Hermes/OpenClaw/OpenBot.
 
-## 4. API, proses, metrik, image
+## 4. API, proses, metrik, image — SEDANG
 
 - **Cakupan:** `api.py` (aiohttp, sama dengan gateway pelaksana), auth Bearer + scope, `__main__.py` (config,
   start/stop, SIGTERM), `metrics.py` (RELIABILITY §5), `Dockerfile`, `deploy/docker-compose.yml` (contoh, bukan
