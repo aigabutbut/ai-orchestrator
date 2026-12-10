@@ -59,7 +59,7 @@ Table-driven: satu kasus per baris STATE_MACHINE §4 dan §4 "tidak sah".
 |---|---|---|
 | N-1 | `RunStore.create` dua kali key sama | kedua gagal dengan konflik |
 | N-2 | `update` dengan revisi basi | konflik, nilai tidak berubah |
-| N-3 | list non-terminal setelah 100 run (50 terminal) | 50 key |
+| N-3 | `keys()` setelah 20 run | 20 key (engine memilah status sendiri; sweep butuh run terminal juga) |
 | N-4 | sweep: terminal tua dihapus, aktif tua tidak | — |
 | N-5 | user `aiq-orchestrator` (setelah langkah 5) | KV `ORCH_*` OK; publish `jobs.ai.kind.general` dan tulis `$KV.AI_JOB_STATE.x` ditolak (violation) |
 

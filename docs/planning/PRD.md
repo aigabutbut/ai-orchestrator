@@ -115,8 +115,8 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 | # | Milestone | Hasil yang terlihat | Status | Rencana |
 |---|---|---|---|---|
 | 0 | Kerangka repo | repo + CI hijau | complete (PR #1) | — |
-| 1 | Spesifikasi teruji | tabel transisi + model + validasi pipeline dites, tanpa I/O | in-progress | IMPLEMENTATION_PLAN §1 |
-| 2 | Engine tahan crash | run lanjut benar setelah crash di setiap titik (fake) | pending | §2 |
+| 1 | Spesifikasi teruji | tabel transisi + model + validasi pipeline dites, tanpa I/O | complete (PR #4) | IMPLEMENTATION_PLAN §1 |
+| 2 | Engine tahan crash | run lanjut benar setelah crash di setiap titik (fake) | in-progress | §2 |
 | 3 | Bicara ke pelaksana | adapter gateway ai-queue-worker + agent-runner | pending | §3 |
 | 4 | Bisa dipicu n8n | API + image + compose | pending | §4 |
 | 5 | Izin NATS | user `aiq-orchestrator` (KV milik sendiri saja) | pending | §5 |

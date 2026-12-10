@@ -107,7 +107,7 @@ berhasil (kecuali dicatat lain).
 | R28 | terminal | `sweep` | (key dihapus, CAS `last=rev`) | — |
 | R29 | non-terminal | `sweep` | (tetap; **run aktif tidak pernah dihapus**) | — |
 | R30 | `running/dispatching` | `input_unavailable` | `failed` `input_unavailable` | — |
-| R31 | `running/waiting`/`stopping`, role `main`, langkah agent ber-`repair`, `round < max_rounds` | `child_checks_failed` | `running/dispatching` role `repair`, `round+1`, attempt 1; ringkasan tes → `current.last_error` | dispatch technician |
+| R31 | `running/waiting`/`stopping`, role `main`, langkah agent ber-`repair`, `round < max_rounds` | `child_checks_failed` | `running/dispatching` role `repair`, `round+1`, attempt 1; ringkasan tes → `outputs[<langkah agent>]` | dispatch technician |
 | R32 | `running/waiting`/`stopping`, role `repair` | `child_succeeded` | simpan `outputs[<technician>]` → `running/dispatching` role `main`, round sama, attempt 1 | dispatch langkah agent dengan diff baru |
 
 ### Transisi tidak sah (MUST ditolak, tanpa tulis)

@@ -128,7 +128,7 @@ memengaruhi run yang sudah dibuat; run baru memakai definisi baru (hash baru).
   (`"run"` → `## input` berisi `input.text`; langkah agent → teks JSON `{passed, summary, commit}`).
 - Technician (child role `repair`) memakai kontrak yang sama dengan `kind`/`system_prompt`/`params` dari blok
   `repair`; `prompt` = `## input` (input.text) + `## diff` (diff terakhir: technician sebelumnya atau `patch_from`)
-  + `## hasil <langkah agent>` (`current.last_error`, ringkasan tes merah).
+  + `## hasil <langkah agent>` (`outputs[<langkah agent>]` = ringkasan tes merah, disimpan R31).
 - Klien gateway khusus `orchestrator` di `GATEWAY_CLIENTS_JSON` dengan `kinds: ["*"]` (**lokal saja**) → kind cloud
   ditolak 403 oleh gateway walau pipeline salah (pertahanan kedua). `source_client` ditimpa gateway.
 - `routing` (eskalasi cloud) **tidak** dikirim di V1.
