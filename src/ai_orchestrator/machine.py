@@ -25,6 +25,7 @@ from .models import (
     Output,
     Phase,
     PipelineSnapshot,
+    Repair,
     Run,
     RunError,
     RunInput,
@@ -160,6 +161,7 @@ def _step(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> lis
 
 def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> list[Action] | Result | None:
     t, c, step = ev.type, r.current, r.pipeline.steps[r.step_index]
+    spec = step.repair if c.role == "repair" else step  # child aktif: langkah itu sendiri atau technician-nya
     if t == "cancel_request":
         if c.phase == Phase.BACKOFF:
             _finish(r, RunStatus.CANCELLED, now)  # R20: child terakhir sudah terminal
@@ -170,7 +172,7 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
 
     if c.phase == Phase.DISPATCHING:
         if t == "dispatch_accepted":  # R2
-            c.phase, c.accepted_at, c.deadline = Phase.WAITING, now, now + step.timeout_s
+            c.phase, c.accepted_at, c.deadline = Phase.WAITING, now, now + spec.timeout_s
             return []
         if t == "dispatch_rejected":
             _fail(r, "executor_rejected", now, ev.error)  # R4
@@ -188,12 +190,18 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
         if t == "child_succeeded":  # R6 / R13 (hasil terlambat tetap sah)
             if ev.output is None:
                 raise ValueError("child_succeeded butuh output")
-            r.outputs[step.name] = ev.output
+            r.outputs[spec.name] = ev.output
+            if c.role == "repair":  # R32: diff baru dari technician → langkah agent diulang dengannya
+                return _dispatch(r, "main", c.round, now)
             return _advance(r, r.step_index + 1, now)
         if t == "child_failed":  # R7 / R14
-            return _retry_or_fail(r, step, "executor_failed", now, cfg, rng, ev.error)
-        if t == "child_checks_failed":  # R8 / R15: deterministik, tidak di-retry
-            _fail(r, "checks_failed", now, ev.error)
+            return _retry_or_fail(r, spec, "executor_failed", now, cfg, rng, ev.error)
+        if t == "child_checks_failed":
+            if c.role == "main" and isinstance(step, AgentStep) and step.repair and c.round < step.repair.max_rounds:
+                actions = _dispatch(r, "repair", c.round + 1, now)  # R31: technician memperbaiki
+                r.current.last_error = ev.error and ev.error[:1000]  # ringkasan tes merah = input technician
+                return actions
+            _fail(r, "checks_failed", now, ev.error)  # R8 / R15: tanpa technician / putaran habis
             return []
         if c.phase == Phase.WAITING:
             if t == "deadline_passed" and _due(c.deadline, now):  # R9
@@ -206,7 +214,7 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
                 return _attention(r, "child_lost", now)  # R11
             return None
         if t == "child_cancelled":  # R12: berhenti terkonfirmasi
-            return _retry_or_fail(r, step, "step_timeout", now, cfg, rng)
+            return _retry_or_fail(r, spec, "step_timeout", now, cfg, rng)
         if t == "child_missing" or (t == "grace_passed" and _due(c.cancel_deadline, now)):
             return _attention(r, "cancel_unconfirmed", now)  # R16
         if t == "tick":
@@ -214,10 +222,7 @@ def _running(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> 
         return None
 
     if c.phase == Phase.BACKOFF and t == "backoff_elapsed" and _due(c.not_before, now):  # R18
-        attempt = c.attempt + 1
-        r.current = Current(attempt=attempt, child_id=child_id(r.run_id, r.step_index, attempt),
-                            phase=Phase.DISPATCHING, dispatch_first_at=now)
-        return [Action("dispatch", r.current.child_id)]
+        return _dispatch(r, c.role, c.round, now, c.attempt + 1)
     return None
 
 
@@ -243,19 +248,36 @@ def _advance(r: Run, i: int, now: float) -> list[Action]:
         _fail(r, "input_unavailable", now, "output langkah sumber tidak ada")
         return []
     r.status = RunStatus.RUNNING
-    r.current = Current(attempt=1, child_id=child_id(r.run_id, i, 1), phase=Phase.DISPATCHING,
-                        dispatch_first_at=now)
+    return _dispatch(r, "main", 0, now)
+
+
+def _dispatch(r: Run, role: str, round_: int, now: float, attempt: int = 1) -> list[Action]:
+    """Child baru (fase `dispatching`) untuk langkah aktif: langkah itu sendiri (`main`) atau technician-nya."""
+    r.current = Current(role=role, round=round_, attempt=attempt,
+                        child_id=child_id(r.run_id, r.step_index, attempt, round_, role),
+                        phase=Phase.DISPATCHING, dispatch_first_at=now)
     return [Action("dispatch", r.current.child_id)]
+
+
+def source_key(r: Run, name: str) -> str | None:
+    """Key `outputs` untuk sumber `name`. Nama technician yang belum pernah jalan = diff asal langkah agentnya
+    (sehingga `security` merujuk `technician` dan selalu mendapat diff terakhir)."""
+    if name in r.outputs:
+        return name
+    for s in r.pipeline.steps:
+        if isinstance(s, AgentStep) and s.repair and s.repair.name == name and s.patch_from:
+            return source_key(r, s.patch_from)
+    return None
 
 
 def _inputs_ready(r: Run, step: AiStep | AgentStep) -> bool:
     if isinstance(step, AiStep):
-        return all(src == "run" or src in r.outputs for src in step.input_from)
-    return r.input.repo is not None and (step.patch_from is None or step.patch_from in r.outputs)
+        return all(src == "run" or source_key(r, src) for src in step.input_from)
+    return r.input.repo is not None and (step.patch_from is None or source_key(r, step.patch_from) is not None)
 
 
-def _retry_or_fail(r: Run, step: AiStep | AgentStep, code: str, now: float, cfg: Config, rng: random.Random,
-                   msg: str | None = None) -> list[Action]:
+def _retry_or_fail(r: Run, step: AiStep | AgentStep | Repair, code: str, now: float, cfg: Config,
+                   rng: random.Random, msg: str | None = None) -> list[Action]:
     c = r.current
     if c.attempt <= step.retries:
         d = min(cfg.retry_max_s, cfg.retry_base_s * 2 ** (c.attempt - 1))

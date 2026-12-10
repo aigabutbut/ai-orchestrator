@@ -7,10 +7,12 @@ import random
 import pytest
 from conftest import NOW, OUT, start
 
-from ai_orchestrator.machine import CHILD_EVENTS, Config, Event, decide
+from ai_orchestrator.machine import CHILD_EVENTS, Config, Event, decide, source_key
 from ai_orchestrator.models import TERMINAL, Phase, RunStatus
 
 CFG = Config()
+NO_REPAIR = [{"name": "b", "target": "ai", "kind": "general", "timeout_s": 60},
+             {"name": "q", "target": "agent", "task": "test", "patch_from": "b", "timeout_s": 60}]
 GATE_FIRST = [{"name": "ok", "gate": "human"}, {"name": "a", "target": "ai", "kind": "general", "timeout_s": 60}]
 
 
@@ -133,8 +135,14 @@ def test_r7_failed_with_retry_goes_backoff():
     assert NOW + 15 <= run.current.not_before <= NOW + 30  # equal jitter d/2..d, d=30
 
 
+def no_repair_waiting():
+    run = go(go(go(start(NO_REPAIR).run, "dispatch_accepted"), "child_succeeded"), "dispatch_accepted")
+    assert run.step_index == 1
+    return run
+
+
 def test_r8_checks_failed_never_retried():
-    assert_failed(go(waiting(2), "child_checks_failed", error="2 tes merah"), "checks_failed")
+    assert_failed(go(no_repair_waiting(), "child_checks_failed", error="2 tes merah"), "checks_failed")
 
 
 def test_r9_deadline_only_when_due():
@@ -176,7 +184,9 @@ def test_r14_stopping_failed():
 
 
 def test_r15_stopping_checks_failed():
-    assert_failed(go(stopping(2), "child_checks_failed"), "checks_failed")
+    run = no_repair_waiting()
+    run = go(run, "deadline_passed", now=run.current.deadline)
+    assert_failed(go(run, "child_checks_failed"), "checks_failed")
 
 
 @pytest.mark.parametrize("t", ["grace_passed", "child_missing"])
@@ -348,3 +358,62 @@ def test_history_trim_keeps_protected():
         run = decide(run, ev(run, "child_failed"), NOW, cfg, random.Random(i)).run
         run = decide(run, ev(run, "backoff_elapsed"), run.current.not_before, cfg).run
     assert len(run.history) == 3 and run.history[0].event == "create"
+
+
+# --- R31-R32: technician (loop perbaikan terbatas) -------------------------------------------------------
+
+
+def red(run, now=NOW):
+    return go(run, "child_checks_failed", now=now, error="3 tes merah")
+
+
+def test_r31_qa_red_dispatches_technician():
+    run = red(waiting(2))
+    c = run.current
+    assert run.status == RunStatus.RUNNING and run.step_index == 2
+    assert (c.role, c.round, c.attempt, c.phase) == ("repair", 1, 1, Phase.DISPATCHING)
+    assert c.child_id == "o-r1-2-t1-1" and c.last_error == "3 tes merah"
+
+
+def test_r31_also_from_stopping():
+    run = stopping(2)
+    assert red(run).current.role == "repair"
+
+
+def test_r32_technician_output_reruns_qa():
+    run = go(go(red(waiting(2)), "dispatch_accepted"), "child_succeeded")
+    assert run.outputs["technician"] == OUT
+    c = run.current
+    assert (c.role, c.round, c.attempt, c.child_id) == ("main", 1, 1, "o-r1-2-q1-1")
+
+
+def test_repair_rounds_exhausted_fails():
+    run = waiting(2)
+    for n in (1, 2):
+        run = go(go(go(red(run), "dispatch_accepted"), "child_succeeded"), "dispatch_accepted")
+        assert run.current.child_id == f"o-r1-2-q{n}-1"
+    assert_failed(red(run), "checks_failed")
+
+
+def test_repaired_qa_green_advances_with_latest_diff():
+    run = go(go(red(waiting(2)), "dispatch_accepted"), "child_succeeded")
+    run = go(go(run, "dispatch_accepted"), "child_succeeded")
+    assert run.step_index == 3 and run.label == "running/dispatching"
+    assert source_key(run, "technician") == "technician"
+
+
+def test_source_key_falls_back_to_builder_without_repair():
+    run = waiting(3)
+    assert "technician" not in run.outputs and source_key(run, "technician") == "builder"
+
+
+def test_technician_uses_own_timeout_and_retries():
+    run = go(red(waiting(2)), "dispatch_accepted", now=NOW + 7)
+    assert run.current.deadline == NOW + 7 + 1800
+    assert_failed(go(run, "child_failed", error="dlq"), "executor_failed")  # technician retries=0
+
+
+def test_cancel_during_repair():
+    run = go(red(waiting(2)), "cancel_request")
+    assert run.status == RunStatus.CANCELLING
+    assert go(run, "child_succeeded").status == RunStatus.CANCELLED

@@ -8,8 +8,11 @@
         {"name": "builder", "target": "ai", "kind": "heavy", "input_from": ["run", "architect"], "timeout_s": 1800,
          "params": {"max_tokens": 16000},
          "system_prompt": "Kamu builder. Tulis perubahan sesuai rencana sebagai SATU unified diff yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja, tanpa penjelasan."},
-        {"name": "qa", "target": "agent", "task": "test", "patch_from": "builder", "timeout_s": 1800, "retries": 1},
-        {"name": "security", "target": "ai", "kind": "analysis", "input_from": ["run", "builder", "qa"],
+        {"name": "qa", "target": "agent", "task": "test", "patch_from": "builder", "timeout_s": 1800, "retries": 1,
+         "repair": {"name": "technician", "kind": "heavy", "timeout_s": 1800, "max_rounds": 2,
+                    "params": {"max_tokens": 16000},
+                    "system_prompt": "Kamu technician. Tes gagal untuk diff berikut. Dari issue, diff lama, dan ringkasan tes, tulis SATU unified diff baru yang lengkap (menggantikan diff lama, bukan tambahan di atasnya) yang bisa diterapkan dengan `git apply` di root repo. Keluarkan diff saja."}},
+        {"name": "security", "target": "ai", "kind": "analysis", "input_from": ["run", "technician", "qa"],
          "timeout_s": 900,
          "system_prompt": "Kamu security reviewer. Periksa diff berikut terhadap issue dan hasil tes. Sebutkan risiko keamanan konkret (atau 'tidak ada') dan rekomendasi: setujui / tolak."},
         {"name": "review", "gate": "human"}

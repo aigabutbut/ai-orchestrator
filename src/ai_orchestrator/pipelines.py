@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .models import AgentStep, AiStep, Pipeline, PipelineFile, PipelineSnapshot
+from .models import AgentStep, AiStep, Pipeline, PipelineFile, PipelineSnapshot, Repair
 
 
 class PipelineError(ValueError):
@@ -27,8 +27,15 @@ def canonical_hash(obj: Any) -> str:
 
 def run_budget_s(pipeline: Pipeline, *, cancel_grace_s: float, retry_max_s: float) -> float:
     """Waktu terburuk langkah otomatis (tanpa waktu tunggu gerbang manusia)."""
-    auto = [s for s in pipeline.steps if isinstance(s, AiStep | AgentStep)]
-    return sum((s.timeout_s + cancel_grace_s) * (s.retries + 1) + s.retries * retry_max_s for s in auto)
+    def worst(s: AiStep | AgentStep | Repair) -> float:
+        return (s.timeout_s + cancel_grace_s) * (s.retries + 1) + s.retries * retry_max_s
+
+    total = 0.0
+    for s in pipeline.steps:
+        if isinstance(s, AiStep | AgentStep):
+            rounds = s.repair.max_rounds if isinstance(s, AgentStep) and s.repair else 0
+            total += worst(s) * (rounds + 1) + (worst(s.repair) * rounds if rounds else 0)
+    return total
 
 
 def parse_pipelines(data: dict[str, Any], *, cancel_grace_s: float, retry_max_s: float,

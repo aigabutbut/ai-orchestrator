@@ -50,6 +50,23 @@ class AiStep(_Strict):
     retries: int = Field(default=0, ge=0, le=2)
 
 
+class Repair(_Strict):
+    """Technician: AI yang menulis diff baru saat langkah agent merah, lalu langkah agent diulang dengan diff itu.
+
+    Loop terbatas (pola Step Functions Catch → state perbaikan → kembali, dengan batas putaran). Output technician
+    tersimpan di `outputs[name]`; langkah sesudahnya bisa merujuk `name` = diff terakhir (fallback ke `patch_from`
+    langkah agent bila technician tidak pernah jalan).
+    """
+
+    name: str = Field(pattern=NAME_PATTERN)
+    kind: str = Field(pattern=KIND_PATTERN)
+    system_prompt: str | None = Field(default=None, max_length=16384)
+    params: AiParams | None = None
+    timeout_s: int = Field(ge=10, le=86400)
+    retries: int = Field(default=0, ge=0, le=2)
+    max_rounds: int = Field(ge=1, le=3)
+
+
 class AgentStep(_Strict):
     name: str = Field(pattern=NAME_PATTERN)
     target: Literal["agent"]
@@ -57,6 +74,13 @@ class AgentStep(_Strict):
     patch_from: str | None = None
     timeout_s: int = Field(ge=10, le=86400)
     retries: int = Field(default=0, ge=0, le=2)
+    repair: Repair | None = None
+
+    @model_validator(mode="after")
+    def _repair_needs_patch(self) -> AgentStep:
+        if self.repair is not None and self.patch_from is None:
+            raise ValueError(f"{self.name}.repair butuh patch_from (technician memperbaiki diff)")
+        return self
 
 
 class HumanGate(_Strict):
@@ -81,19 +105,23 @@ class Pipeline(_Strict):
 
     @model_validator(mode="after")
     def _refs(self) -> Pipeline:
-        seen: dict[str, Any] = {}
+        seen: dict[str, Any] = {}  # nama → langkah / Repair yang sudah lewat
         for step in self.steps:
-            if step.name in seen or step.name == RUN_INPUT:
-                raise ValueError(f"nama langkah ganda/terlarang: {step.name}")
+            names = [step.name] + ([step.repair.name] if isinstance(step, AgentStep) and step.repair else [])
+            for n in names:
+                if n in seen or n == RUN_INPUT or names.count(n) > 1:
+                    raise ValueError(f"nama langkah ganda/terlarang: {n}")
             if isinstance(step, AiStep):
                 for src in step.input_from:
-                    if src != RUN_INPUT and not isinstance(seen.get(src), AiStep | AgentStep):
+                    if src != RUN_INPUT and not isinstance(seen.get(src), AiStep | AgentStep | Repair):
                         raise ValueError(f"{step.name}.input_from {src!r} harus 'run' atau langkah otomatis "
                                          "sebelumnya")
             if isinstance(step, AgentStep) and step.patch_from is not None \
-                    and not isinstance(seen.get(step.patch_from), AiStep):
-                raise ValueError(f"{step.name}.patch_from {step.patch_from!r} harus langkah ai sebelumnya")
+                    and not isinstance(seen.get(step.patch_from), AiStep | Repair):
+                raise ValueError(f"{step.name}.patch_from {step.patch_from!r} harus langkah ai/technician sebelumnya")
             seen[step.name] = step
+            if isinstance(step, AgentStep) and step.repair:
+                seen[step.repair.name] = step.repair
         if all(isinstance(s, HumanGate) for s in self.steps):
             raise ValueError("pipeline butuh minimal satu langkah otomatis")
         return self
@@ -159,6 +187,8 @@ class Output(_Strict):
 
 
 class Current(_Strict):
+    role: Literal["main", "repair"] = "main"  # repair = child technician langkah agent ini
+    round: int = Field(default=0, ge=0)  # putaran perbaikan ke-n (0 = belum pernah diperbaiki)
     attempt: int = Field(default=0, ge=0)
     child_id: str | None = Field(default=None, pattern=JOB_ID_PATTERN)
     phase: Phase | None = None
@@ -218,6 +248,11 @@ class Run(_Strict):
         return f"running/{self.current.phase}" if self.status == RunStatus.RUNNING else str(self.status)
 
 
-def child_id(run_id: str, step_index: int, attempt: int) -> str:
-    """Id job anak deterministik (idempotent consumer): attempt yang sama selalu id yang sama."""
-    return f"o-{run_id}-{step_index}-{attempt}"
+def child_id(run_id: str, step_index: int, attempt: int, round_: int = 0, role: str = "main") -> str:
+    """Id job anak deterministik (idempotent consumer): attempt yang sama selalu id yang sama.
+
+    Putaran perbaikan: technician `o-<run>-<i>-t<n>-<a>`, langkah agent ulang `o-<run>-<i>-q<n>-<a>`.
+    """
+    if round_ == 0:
+        return f"o-{run_id}-{step_index}-{attempt}"
+    return f"o-{run_id}-{step_index}-{'t' if role == 'repair' else 'q'}{round_}-{attempt}"

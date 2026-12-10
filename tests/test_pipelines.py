@@ -11,6 +11,8 @@ from ai_orchestrator.models import JOB_ID_PATTERN, AgentStep, AiStep, HumanGate,
 from ai_orchestrator.pipelines import PipelineError, canonical_hash, fingerprint, load_pipelines, parse_pipelines
 
 AI = {"name": "a", "target": "ai", "kind": "general", "timeout_s": 60}
+REP = {"name": "tech", "kind": "heavy", "timeout_s": 60, "max_rounds": 2}
+QA = {"name": "q", "target": "agent", "task": "test", "patch_from": "a", "timeout_s": 60}
 
 
 def parse(steps):
@@ -23,6 +25,8 @@ def test_example_factory_loads():
     assert kinds == [AiStep, AiStep, AgentStep, AiStep, HumanGate]
     assert re.fullmatch(r"[0-9a-f]{64}", snap.hash)
     assert snap.steps[1].input_from == ["run", "architect"] and snap.steps[2].patch_from == "builder"
+    assert snap.steps[2].repair.name == "technician" and snap.steps[2].repair.max_rounds == 2
+    assert snap.steps[3].input_from == ["run", "technician", "qa"]
 
 
 def test_hash_stable_across_key_order_and_changes_on_value():
@@ -55,6 +59,11 @@ def test_hash_stable_across_key_order_and_changes_on_value():
     [{"name": "g", "gate": "human", "timeout_s": 5}],                         # gate dengan field lain
     [{**AI, "name": f"s{i}"} for i in range(11)],                             # > 10 langkah
     [],
+    [AI, {"name": "q", "target": "agent", "task": "test", "timeout_s": 60, "repair": REP}],   # repair tanpa patch_from
+    [AI, {**QA, "repair": {**REP, "name": "a"}}],                             # nama technician bentrok
+    [AI, {**QA, "repair": {**REP, "max_rounds": 4}}],
+    [AI, {**QA, "repair": {**REP, "max_rounds": 0}}],
+    [{**AI, "input_from": ["tech"]}, {**AI, "name": "b"}, {**QA, "patch_from": "b", "repair": REP}],  # rujuk dini
 ])
 def test_invalid_pipeline_rejected(steps):
     with pytest.raises(PipelineError):
@@ -100,3 +109,22 @@ def test_run_input_limits():
         RunInput(text="x", repo="no-slash")
     with pytest.raises(ValueError):
         RunInput(text="x", ref="-rf")
+
+
+def test_repair_name_referable_later():
+    snap = parse([AI, {**QA, "repair": REP}, {**AI, "name": "sec", "input_from": ["tech", "q"]},
+                  {**QA, "name": "q2", "patch_from": "tech"}])
+    assert snap.steps[2].input_from == ["tech", "q"]
+
+
+def test_budget_counts_repair_rounds():
+    from ai_orchestrator.models import Pipeline
+    from ai_orchestrator.pipelines import run_budget_s
+    p = Pipeline.model_validate({"steps": [AI, {**QA, "retries": 1, "repair": {**REP, "retries": 1}}]})
+    # ai: 60+180=240; qa: ((60+180)*2+600)*3=3240; tech: ((60+180)*2+600)*2=2160
+    assert run_budget_s(p, cancel_grace_s=180, retry_max_s=600) == 240 + 3240 + 2160
+
+
+def test_child_id_repair_format_fits():
+    cid = child_id("A" * 80, 9, 3, 3, "repair")
+    assert cid.endswith("-9-t3-3") and len(cid) <= 128 and re.fullmatch(JOB_ID_PATTERN, cid)

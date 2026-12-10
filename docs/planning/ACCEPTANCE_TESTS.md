@@ -23,7 +23,7 @@ Table-driven: satu kasus per baris STATE_MACHINE §4 dan §4 "tidak sah".
 
 | ID | Baris | Cek tambahan |
 |---|---|---|
-| T-R1..T-R30 | R1..R30 | state baru, aksi, `history` +1 baris, `error.code` sesuai §9 |
+| T-R1..T-R32 | R1..R32 (termasuk technician: putaran habis, timeout/retry milik technician, cancel saat perbaikan, fallback sumber `technician` → builder) | state baru, aksi, `history` +1 baris, `error.code` sesuai §9 |
 | T-INV1..T-INV6 | tabel "transisi tidak sah" | tidak ada state baru (None), respons sesuai |
 | T-STALE | event `child_*` dengan child_id basi di setiap fase | None |
 | T-PROP | 2.000 urutan × 25 event acak (seed tetap) | tidak pernah ada attempt baru saat fase `waiting`/`stopping`/`dispatching`; status terminal tidak pernah berubah kecuali `sweep` |
@@ -82,7 +82,8 @@ Table-driven: satu kasus per baris STATE_MACHINE §4 dan §4 "tidak sah".
 | E-2 | sama, reject | `failed rejected_by_reviewer` |
 | E-3 | cancel run saat langkah ai `processing` | `cancelled`; job di KV pelaksana `cancelled`; slot dilepas |
 | E-4 | cancel run saat `dispatching` (gateway mati), lalu gateway hidup | tombstone: child tidak pernah dijalankan |
-| E-5 | langkah agent `passed=false` | `failed checks_failed`, tanpa retry |
+| E-5 | langkah agent `passed=false` terus | technician jalan 2×, lalu `failed checks_failed` |
+| E-7 | langkah agent merah lalu hijau setelah technician | `security` menerima diff technician; `succeeded` setelah approve |
 | E-6 | restart orkestrator di setiap fase (kill -9 acak, 20×) | semua run berakhir benar; tidak ada child ganda |
 
 Setiap skenario wajib (18) tercakup: FS-01..FS-18 di §3.

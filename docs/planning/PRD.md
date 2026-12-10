@@ -75,6 +75,7 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 | F14 | Satu leader aktif (lease KV); kebenaran tetap dari CAS per run | MUST (replika standby: SHOULD) |
 | F15 | Metrics Prometheus + log terstruktur + alert lewat Gatus | SHOULD |
 | F16 | Validasi `kind` pipeline terhadap `GET /v1/routes` gateway saat start | SHOULD |
+| F17 | Technician: langkah agent merah → AI memperbaiki diff → langkah agent diulang, maks `max_rounds` (factory: 2) | MUST (keputusan pemilik) |
 
 ### Kebutuhan non-fungsional
 
@@ -89,7 +90,7 @@ Kami tahu kami benar bila **alur nyata pertama berjalan ≥ 20 run** dengan: 0 l
 
 ### Di luar cakupan
 
-- Percabangan, paralel, loop — linier cukup untuk contoh alur; menambah kompleksitas state machine.
+- Percabangan, paralel, loop umum — linier cukup; satu-satunya loop adalah perbaikan technician yang terbatas (F17).
 - Scheduler umum — n8n memegang jadwal.
 - Autoscaler; deploy/merge otomatis.
 - Adapter n8n, Hermes kanban, OpenClaw, OpenBot — LATER, bukan dependensi.

@@ -8,7 +8,8 @@
 
 V5 diparkir sampai ada alur multi-langkah nyata. Pada 2026-12-10 pemilik menetapkan alur itu: **software factory
 CoffeTip** — issue GitHub berlabel (dipicu n8n) → architect (AI) → builder (AI menulis unified diff) → qa
-(agent-runner `test` + patch) → security (AI review) → review manusia. Setelah approve, n8n (bukan orkestrator) yang
+(agent-runner `test` + patch; merah → technician memperbaiki, maks 2 putaran) → security (AI review) → review
+manusia. Setelah approve, n8n (bukan orkestrator) yang
 membuka PR/komentar dengan token GitHub yang sudah ada. Pipeline: [examples/pipelines.json](../../examples/pipelines.json).
 
 Prinsip pemilik: contek pola teruji, jangan bereksperimen. Setiap keputusan menyebut rujukannya.
@@ -38,6 +39,13 @@ Prinsip pemilik: contek pola teruji, jangan bereksperimen. Setiap keputusan meny
 7. **Langkah `ai` boleh mengambil input dari beberapa sumber** (`input_from` = daftar; `"run"` atau langkah
    otomatis sebelumnya). Dibutuhkan factory: builder perlu issue + rencana architect; security perlu issue + diff +
    hasil qa.
+8. **Technician: loop perbaikan terbatas di langkah agent (keputusan pemilik 2026-12-10).** Langkah agent boleh
+   punya blok `repair` (AI). Tes merah (`checks_failed`) → technician menulis diff baru dari issue + diff terakhir +
+   ringkasan tes → langkah agent diulang dengan diff itu, maksimal `max_rounds` (factory: 2, batas skema 3). Putaran
+   habis → `failed checks_failed`. Ini satu-satunya loop di V1 dan batasnya keras (ikut anggaran waktu run).
+   Rujukan: AWS Step Functions Catch → state perbaikan → kembali ke Task dengan penghitung putaran (Choice), dan pola
+   "retry with remediation". Nama technician bisa dirujuk langkah sesudahnya = diff terakhir (fallback ke diff
+   builder bila technician tidak pernah jalan).
 
 ## Konsekuensi
 

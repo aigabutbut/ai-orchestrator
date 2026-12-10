@@ -32,6 +32,11 @@ diberi nama).
 | `stopping` | timeout langkah; cancel child diminta; menunggu konfirmasi terminal | ya, sampai terkonfirmasi |
 | `backoff` | child attempt sebelumnya **sudah terminal**; menunggu `not_before` sebelum attempt berikut | tidak |
 
+**Peran child (`current.role`):** `main` = langkah itu sendiri; `repair` = technician langkah agent (R31/R32).
+`current.round` = putaran perbaikan (0 = belum). Fase, timeout, dan retry berlaku sama untuk kedua peran, memakai
+`timeout_s`/`retries` milik child yang aktif. `child_id`: `o-<run>-<i>-<a>` (putaran 0),
+`o-<run>-<i>-t<n>-<a>` (technician putaran n), `o-<run>-<i>-q<n>-<a>` (langkah agent diulang putaran n).
+
 **Invarian utama (MUST):** attempt `a+1` hanya dibuat dari fase `backoff`, dan `backoff` hanya dimasuki setelah
 child attempt `a` terkonfirmasi terminal (`completed`/`failed`/`cancelled` di pelaksana). Jadi tidak pernah ada dua
 attempt aktif untuk satu langkah.
@@ -79,7 +84,7 @@ berhasil (kecuali dicatat lain).
 | R5 | `running/dispatching` | `dispatch_giveup` | `needs_attention` `dispatch_stuck` | alert |
 | R6 | `running/waiting` | `child_succeeded` | simpan output → lanjut ke langkah berikut | lihat §5 |
 | R7 | `running/waiting` | `child_failed` | sisa retry? `running/backoff` : `failed` `executor_failed` | — |
-| R8 | `running/waiting` | `child_checks_failed` | `failed` `checks_failed` (tidak di-retry: deterministik) | — |
+| R8 | `running/waiting` | `child_checks_failed` (tanpa `repair` / putaran habis) | `failed` `checks_failed` (tidak di-retry: deterministik; perbaikan lewat R31) | — |
 | R9 | `running/waiting` | `deadline_passed` | `running/stopping`, `cancel_deadline = now + CANCEL_GRACE_S` | cancel child |
 | R10 | `running/waiting` | `child_cancelled` | `failed` `child_cancelled_externally` | — |
 | R11 | `running/waiting` | `child_missing` | `needs_attention` `child_lost` | alert |
@@ -102,6 +107,8 @@ berhasil (kecuali dicatat lain).
 | R28 | terminal | `sweep` | (key dihapus, CAS `last=rev`) | — |
 | R29 | non-terminal | `sweep` | (tetap; **run aktif tidak pernah dihapus**) | — |
 | R30 | `running/dispatching` | `input_unavailable` | `failed` `input_unavailable` | — |
+| R31 | `running/waiting`/`stopping`, role `main`, langkah agent ber-`repair`, `round < max_rounds` | `child_checks_failed` | `running/dispatching` role `repair`, `round+1`, attempt 1; ringkasan tes → `current.last_error` | dispatch technician |
+| R32 | `running/waiting`/`stopping`, role `repair` | `child_succeeded` | simpan `outputs[<technician>]` → `running/dispatching` role `main`, round sama, attempt 1 | dispatch langkah agent dengan diff baru |
 
 ### Transisi tidak sah (MUST ditolak, tanpa tulis)
 
@@ -142,7 +149,8 @@ Untuk langkah `i` berikutnya (atau `i = 0` saat `create`):
 
 - Field langkah `retries` (0..2, default 0). Jumlah attempt maks = `retries + 1`.
 - Yang **bisa** di-retry: `child_failed` (R7/R14) dan timeout yang terkonfirmasi berhenti (R12).
-- Yang **tidak pernah** di-retry: `checks_failed` (tes merah deterministik), `executor_rejected` (400/403:
+- `checks_failed` tidak di-retry dengan input sama; bila langkah punya `repair`, technician membuat input baru (R31).
+- Yang **tidak pernah** di-retry: `checks_failed` tanpa `repair` (tes merah deterministik), `executor_rejected` (400/403:
   request salah/kebijakan), `child_cancelled_externally`, `input_unavailable`.
 - Kegagalan kirim (`dispatch_transient`) **bukan** attempt baru: child_id sama dikirim ulang (idempoten).
 - Backoff attempt: `d = min(RETRY_MAX_S, RETRY_BASE_S × 2^(a−1))`, `not_before = now + d/2 + uniform(0, d/2)`
