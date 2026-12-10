@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import os
+import random
 import shutil
 import signal
 import subprocess
@@ -69,6 +70,8 @@ PIPELINES = {"schema_version": 1, "pipelines": {
     "cloud": {"steps": [ai("awan", kind="cloud-analysis")]},
     "big": {"steps": [ai("gen"), {"name": "tahan", "gate": "human"}, ai("pakai", input_from=["gen"])]},
     "plain": {"steps": [ai("biasa")]},
+    "e6": {"steps": [ai("e6a"), ai("e6b", input_from=["run", "e6a"]), {"name": "tahan", "gate": "human"},
+                     ai("e6c", input_from=["run", "e6b"])]},
 }}
 LOGIN = {"admin": "NATS_ADMIN_PASSWORD", "aiq-worker": "NATS_WORKER_PASSWORD", "aiq-gateway": "NATS_GATEWAY_PASSWORD",
          "agent-runner": "NATS_RUNNER_PASSWORD", "agent-gateway": "NATS_RUNNER_GATEWAY_PASSWORD",
@@ -155,9 +158,10 @@ async def svc(stack: ContractStack) -> dict:
     procs["worker"] = stack.start_worker("worker", **common, **login("aiq-worker"))
     assert await procs["worker"].wait_ready(), procs["worker"].log
     clients = {"orchestrator": {"key_sha256": sha(AI_KEY), "kinds": ["*"]}}  # kind lokal saja (D16 ADR)
-    procs["gateway"] = stack.start_gateway("gateway", **common, GATEWAY_CLIENTS_JSON=json.dumps(clients),
-                                           **login("aiq-gateway"))
+    gw_env = {**common, "GATEWAY_CLIENTS_JSON": json.dumps(clients), **login("aiq-gateway")}
+    procs["gateway"] = stack.start_gateway("gateway", **gw_env)
     assert await procs["gateway"].wait_ready(marker="gateway siap"), procs["gateway"].log
+    procs["gateway"].env = gw_env  # type: ignore[attr-defined]  # untuk start ulang (E-4)
 
     repo = make_repo(w / "app")
     runner_port = free_port()
@@ -189,15 +193,20 @@ async def svc(stack: ContractStack) -> dict:
                 "AGENT_GATEWAY_KEY_FILE": str(w / "runner-key"), "HTTP_HOST": "127.0.0.1",
                 "HTTP_PORT": str(orch_port), "METRICS_PORT": "0", "SCAN_INTERVAL_S": "1", "CANCEL_GRACE_S": "10",
                 "RETRY_BASE_S": "1", "RETRY_MAX_S": "2", "INSTANCE_ID": "orch-e2e"}
-    p = stack._spawn([sys.executable, "-m", "ai_orchestrator"], "orchestrator.log", env=orch_env)
-    procs["orchestrator"] = WorkerProc(p, w / "orchestrator.log")
-    assert await procs["orchestrator"].wait_ready(marker="orkestrator siap"), procs["orchestrator"].log
-    procs["orchestrator"].port = orch_port  # type: ignore[attr-defined]
+    procs["orchestrator"] = await start_orch(stack, orch_env, "orchestrator.log")
     procs["agent-gateway"].port = runner_port  # type: ignore[attr-defined]
     return procs
 
 
 # --- helper ----------------------------------------------------------------------------------------------------
+
+
+async def start_orch(stack: ContractStack, env: dict, log_name: str) -> WorkerProc:
+    p = WorkerProc(stack._spawn([sys.executable, "-m", "ai_orchestrator"], log_name, env=env),
+                   stack.workdir / log_name)
+    assert await p.wait_ready(marker="orkestrator siap"), p.log
+    p.port, p.env = int(env["HTTP_PORT"]), env  # type: ignore[attr-defined]
+    return p
 
 
 def api(port: int, method: str, path: str, body: dict | None = None, who: str = "n8n") -> tuple[int, dict]:
@@ -359,6 +368,78 @@ async def test_big_output_ref_and_expired(stack, svc) -> None:
     run = await wait_status(svc, "big-gone", {"succeeded", "failed"}, 60)
     assert run["status"] == "failed" and run["error"]["code"] == "input_unavailable", run
     assert len(stack.llm_calls("pakai")) == 1  # langkah `pakai` run kedua tidak pernah di-dispatch
+
+
+async def test_cancel_while_processing(stack, svc) -> None:
+    """E-3: cancel run saat langkah ai `processing` → `cancelled`, job pelaksana `cancelled`, kapasitas dilepas."""
+    await create(svc, "e3", "plain", "E3 SLOWONCE:30 proses")
+    for _ in range(40):
+        if any("E3" in c["user"] for c in stack.llm_calls("biasa")):
+            break
+        await asyncio.sleep(0.5)
+    else:
+        raise AssertionError("langkah e3 tidak pernah sampai ke LLM")
+    code, run = await asyncio.to_thread(api, svc["orchestrator"].port, "POST", "/v1/runs/e3/cancel", {})
+    assert code == 202 and run["status"] == "cancelling", run
+    run = await wait_status(svc, "e3", {"cancelled", "succeeded", "failed", "needs_attention"}, 30)
+    assert run["status"] == "cancelled", run
+    (child,) = child_ids(run)
+    _, job = await asyncio.to_thread(stack.gateway, "GET", f"/v1/jobs/{child}", None, "gw-e2e")
+    assert job["status"] == "cancelled", job
+    # slot dilepas: stack ini tanpa slot pool KV, jadi buktinya kapasitas worker kosong lagi → run berikut selesai
+    # walau panggilan LLM e3 (fake mengabaikan putus koneksi) masih tidur ±30 dtk
+    await create(svc, "e3-next", "plain", "E3 sesudah cancel")
+    run = await wait_status(svc, "e3-next", {"succeeded", "failed", "needs_attention"}, 15)
+    assert run["status"] == "succeeded", run
+
+
+async def test_cancel_while_dispatching_tombstone(stack, svc) -> None:
+    """E-4: gateway mati → child tertahan `dispatching`; cancel; gateway hidup → DELETE menulis tombstone,
+    run `cancelled`, child tidak pernah dijalankan."""
+    gw = svc["gateway"]
+    gw.terminate()
+    await gw.wait_exit()
+    await create(svc, "e4", "plain", "E4 tidak boleh jalan")
+    await asyncio.sleep(3)  # beberapa scan: POST child ditolak koneksi, tetap dispatching
+    code, run = await asyncio.to_thread(api, svc["orchestrator"].port, "POST", "/v1/runs/e4/cancel", {})
+    assert code == 202 and run["status"] == "cancelling", run
+    svc["gateway"] = stack.start_gateway("gateway-e4", **gw.env)
+    assert await svc["gateway"].wait_ready(marker="gateway siap"), svc["gateway"].log
+    svc["gateway"].env = gw.env
+    run = await wait_status(svc, "e4", {"cancelled", "succeeded", "failed", "needs_attention"}, 30)
+    assert run["status"] == "cancelled", run
+    (child,) = child_ids(run)
+    _, job = await asyncio.to_thread(stack.gateway, "GET", f"/v1/jobs/{child}", None, "gw-e2e")
+    assert job["status"] == "cancelled", job
+    await asyncio.sleep(3)
+    assert not [c for c in stack.llm_calls("biasa") if "E4" in c["user"]]
+
+
+async def test_orchestrator_kill9_every_phase(stack, svc) -> None:
+    """E-6: kill -9 orkestrator 20 kali pada titik acak (dispatching/waiting/gerbang/approve) → semua run berakhir
+    `succeeded`, satu child per langkah, satu panggilan LLM per langkah."""
+    rng = random.Random(6)
+    port, runs = svc["orchestrator"].port, [f"e6-{i}" for i in range(4)]
+    for k in range(20):
+        if k % 5 == 0:
+            await create(svc, runs[k // 5], "e6", f"{runs[k // 5]} SLOWONCE:2")
+        await asyncio.sleep(rng.uniform(0.2, 2.5))
+        old = svc["orchestrator"]
+        old.kill()
+        svc["orchestrator"] = await start_orch(stack, old.env, f"orchestrator-k{k}.log")
+        for run_id in runs[: k // 5 + 1]:
+            code, run = await asyncio.to_thread(api, port, "GET", f"/v1/runs/{run_id}")
+            if code == 200 and run["status"] == "awaiting_approval":
+                await asyncio.to_thread(api, port, "POST", f"/v1/runs/{run_id}/approve", {}, "n8n-approve")
+    for run_id in runs:
+        run = await wait_status(svc, run_id, {"awaiting_approval", "succeeded", "failed", "needs_attention"}, 60)
+        if run["status"] == "awaiting_approval":
+            await asyncio.to_thread(api, port, "POST", f"/v1/runs/{run_id}/approve", {}, "n8n-approve")
+        run = await wait_status(svc, run_id, {"succeeded", "failed", "needs_attention"}, 60)
+        assert run["status"] == "succeeded", run
+        assert len(child_ids(run)) == 3, child_ids(run)
+    for role in ("e6a", "e6b", "e6c"):
+        assert len(stack.llm_calls(role)) == len(runs), (role, stack.llm_calls(role))
 
 
 async def test_nats_outage_then_run_completes(stack, svc) -> None:
