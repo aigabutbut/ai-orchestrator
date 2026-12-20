@@ -192,6 +192,23 @@ async def test_cancel_never_confirmed_needs_attention():
     assert run.status == RunStatus.NEEDS_ATTENTION and run.error.code == "cancel_unconfirmed"
 
 
+async def test_cancel_while_dispatching_confirmed_by_tombstone():
+    """E-4: gateway mati → child tertahan dispatching; cancel → DELETE menulis tombstone → run `cancelled`."""
+    w = World()
+    e = w.engine()
+    await w.create()
+    w.ex.dispatch_reply = ad.Transient("gateway mati")
+    await e.scan()
+    (node,) = [st for st in (await w.run()).nodes.values() if st.phase == Phase.DISPATCHING]
+    await e.apply("r1", Event("cancel_request"))
+    assert (await w.run()).status == RunStatus.CANCELLING
+    w.ex.dispatch_reply = None  # gateway hidup lagi
+    await e.scan()
+    run = await w.run()
+    assert run.status == RunStatus.CANCELLED, (run.status, run.error)
+    assert node.child_id in w.ex.cancels and w.ex.posts == []
+
+
 async def test_large_output_stored_as_ref_and_fetched():
     w = World()
     e = w.engine()
