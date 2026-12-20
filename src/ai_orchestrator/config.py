@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     retention_days: float = Field(default=30, gt=0)
     instance_id: str = Field(default_factory=socket.gethostname)
     log_level: str = "INFO"
+    # DSN Postgres (dari file secret) untuk output node besar; kosong = output besar tetap referensi ke gateway
+    output_pg_dsn_file: str | None = None
 
     @field_validator("orch_clients_json")
     @classmethod

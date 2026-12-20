@@ -209,6 +209,46 @@ async def test_cancel_while_dispatching_confirmed_by_tombstone():
     assert node.child_id in w.ex.cancels and w.ex.posts == []
 
 
+class DictBlobs:
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.down = False
+
+    async def put(self, key: str, text: str, sha256: str) -> None:
+        if self.down:
+            raise ConnectionError("pg mati")
+        self.data.setdefault(key, text)
+
+    async def get(self, key: str) -> str | None:
+        if self.down:
+            raise ConnectionError("pg mati")
+        return self.data.get(key)
+
+
+async def test_large_output_in_postgres_survives_gateway_loss():
+    """Output > INLINE_MAX masuk blob store; Postgres mati saat selesai = event ditunda (tidak hilang);
+    dibaca dari blob store walau hasil child di gateway sudah kedaluwarsa."""
+    w = World()
+    blobs = DictBlobs()
+    e = w.engine(blobs=blobs)
+    await w.create()
+    await e.scan()
+    (cid,) = w.ex.active()
+    big = "x" * (INLINE_MAX + 10)
+    w.ex.finish(cid, ad.Succeeded(big))
+    blobs.down = True
+    await e.scan()
+    run = await w.run()
+    node = next(n for n, st in run.nodes.items() if st.child_id == cid)
+    assert run.nodes[node].status == "running" and not blobs.data  # ditunda, bukan gagal
+    blobs.down = False
+    await e.scan()
+    run = await w.run()
+    assert run.nodes[node].output.ref is not None and blobs.data[cid] == big
+    w.ex.children.pop(cid)  # gateway sudah lupa hasilnya
+    assert await e.text(run, node) == big
+
+
 async def test_large_output_stored_as_ref_and_fetched():
     w = World()
     e = w.engine()

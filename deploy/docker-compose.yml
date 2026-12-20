@@ -16,6 +16,8 @@ services:
       ORCH_CLIENTS_JSON: ${ORCH_CLIENTS_JSON:?ORCH_CLIENTS_JSON wajib}
       AI_GATEWAY_URL: ${AI_GATEWAY_URL:-http://192.168.18.175:8091}
       AI_GATEWAY_KEY_FILE: /run/secrets/ai-gateway-key
+      # opsional: DSN Postgres (file secret output-pg-dsn) untuk output node > 32 KB; kosong = referensi ke gateway
+      OUTPUT_PG_DSN_FILE: ${OUTPUT_PG_DSN_FILE:-}
       INSTANCE_ID: ${INSTANCE_ID:-ai-orchestrator}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
