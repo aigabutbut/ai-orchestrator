@@ -106,7 +106,7 @@ v1 hanya dua adapter NATS (ai-queue-worker, agent-runner). Adapter n8n (webhook 
 
 ### 4.8 API HTTP (Bearer, ADR 0001 §6)
 `POST /v1/runs` (`{pipeline, input, data_class?, run_id?}` — `run_id` dari klien = idempotensi pemicu n8n),
-`GET /v1/runs/{id}`, `POST /v1/runs/{id}/cancel|approve|reject`, `GET /healthz`. Service menolak start tanpa key.
+`GET /v1/runs` (daftar ringkas, scope `runs:read`), `GET /v1/runs/{id}`, `POST /v1/runs/{id}/cancel|approve|reject`, `GET /healthz`. Service menolak start tanpa key.
 
 ### 4.9 Operasi
 - Image `ghcr.io/aigabutbut/ai-orchestrator`, stack Portainer di VM 100, 1 replika (leader lease

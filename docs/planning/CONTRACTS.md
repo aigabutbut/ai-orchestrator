@@ -25,14 +25,15 @@ Auth: `Authorization: Bearer <key>` (RFC 6750), dibandingkan `hmac.compare_diges
  "owner": {"key_sha256": "<hex>", "scopes": ["runs:write", "runs:approve"]}}
 ```
 
-Scope: `runs:write` = create, get, cancel. `runs:approve` = approve, reject, get. Service **menolak start** bila
+Scope: `runs:read` = list, get (dasbor, tanpa aksi tulis). `runs:write` = create, list, get, cancel. `runs:approve` = approve, reject, list, get. Service **menolak start** bila
 tabel klien kosong (ADR 0001 ai-queue-worker §6). Setiap aksi tulis dicatat di log audit (`client`, `action`,
 `run_id`, `outcome`).
 
 | Method & path | Scope | Body | Respons |
 |---|---|---|---|
 | `POST /v1/runs` | write | `{run_id?, pipeline, input, data_class?}` | 201 baru; 200 sudah ada & fingerprint sama; 409 `run_id_conflict`; 400 `invalid_request`; 404 `pipeline_not_found`; 503 `store_unavailable` |
-| `GET /v1/runs/{id}` | write/approve | — | 200 run view (§3); 404 `not_found` |
+| `GET /v1/runs?limit=&status=` | read/write/approve | — | 200 `{runs:[ringkasan], total}`; terbaru dulu, `limit` 1–100 (bawaan 20); ringkasan tanpa output/riwayat, `input_preview` ≤120 huruf, `steps:[{name, state: done\|active\|pending\|failed\|attention, repair?}]`; 400 `invalid_request` |
+| `GET /v1/runs/{id}` | read/write/approve | — | 200 run view (§3); 404 `not_found` |
 | `POST /v1/runs/{id}/cancel` | write | `{reason?}` | 202 `cancelling`; 200 sudah/langsung `cancelled`; 409 `invalid_transition` (sudah succeeded/failed) |
 | `POST /v1/runs/{id}/approve` | approve | `{comment?}` | 200; 409 `invalid_transition` |
 | `POST /v1/runs/{id}/reject` | approve | `{comment?}` | 200; 409 `invalid_transition` |

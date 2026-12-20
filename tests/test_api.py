@@ -18,11 +18,12 @@ from ai_orchestrator.engine import Engine
 from ai_orchestrator.pipelines import load_pipelines
 from ai_orchestrator.store import RunStore
 
-KEYS = {"n8n": "k-n8n", "n8n-approve": "k-approve", "owner": "k-owner"}
+KEYS = {"n8n": "k-n8n", "n8n-approve": "k-approve", "owner": "k-owner", "dash": "k-dash"}
 CLIENTS_JSON = json.dumps({
     "n8n": {"key_sha256": key_hash(KEYS["n8n"]), "scopes": ["runs:write"]},
     "n8n-approve": {"key_sha256": key_hash(KEYS["n8n-approve"]), "scopes": ["runs:approve"]},
     "owner": {"key_sha256": key_hash(KEYS["owner"]), "scopes": ["runs:write", "runs:approve"]},
+    "dash": {"key_sha256": key_hash(KEYS["dash"]), "scopes": ["runs:read"]},
 })
 BODY = {"run_id": "issue-42", "pipeline": "coffeetip-factory",
         "input": {"text": "issue #42: tombol sawer", "repo": "aigabutbut/coffeetip"}}
@@ -184,6 +185,35 @@ async def test_healthz_counts(env):
     await drive_to_review(env)
     _, body = await call(env, "GET", "/healthz", who=None)
     assert body["counts"]["awaiting_approval"] == 1
+
+
+async def test_list_runs_summary_and_read_scope(env):
+    await drive_to_review(env)
+    second = {**BODY, "run_id": "issue-43", "input": {**BODY["input"], "text": "x" * 500}}
+    env.now[0] += 10
+    await call(env, "POST", "/v1/runs", body=second)
+    status, body = await call(env, "GET", "/v1/runs", who="dash")
+    assert status == 200 and body["total"] == 2
+    newest, older = body["runs"]
+    assert newest["run_id"] == "issue-43" and len(newest["input_preview"]) == 120  # terbaru dulu, input dipotong
+    assert older["status"] == "awaiting_approval"
+    assert [s["state"] for s in older["steps"]] == ["done", "done", "done", "done", "active"]
+    assert "outputs" not in older and "history" not in older  # tanpa diff/output
+    status, body = await call(env, "GET", "/v1/runs?status=awaiting_approval&limit=5", who="dash")
+    assert [r["run_id"] for r in body["runs"]] == ["issue-42"]
+    assert (await call(env, "GET", "/v1/runs/issue-42", who="dash"))[0] == 200
+
+
+async def test_read_scope_cannot_write(env):
+    assert (await call(env, "POST", "/v1/runs", who="dash", body=BODY))[0] == 403
+    await call(env, "POST", "/v1/runs", body=BODY)
+    assert (await call(env, "POST", "/v1/runs/issue-42/cancel", who="dash", body={}))[0] == 403
+    assert (await call(env, "POST", "/v1/runs/issue-42/approve", who="dash", body={}))[0] == 403
+
+
+@pytest.mark.parametrize("query", ["limit=abc", "status=bogus"])
+async def test_list_runs_bad_query_is_400(env, query):
+    assert (await call(env, "GET", "/v1/runs?" + query, who="dash"))[0] == 400
 
 
 # --- start proses ----------------------------------------------------------------------------------------

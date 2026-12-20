@@ -50,6 +50,44 @@ def view(run: Run) -> dict[str, Any]:
     return {**run.model_dump(mode="json", by_alias=True), "label": run.label}
 
 
+LIST_MAX = 100
+PREVIEW_CHARS = 120
+
+
+def summary(run: Run) -> dict[str, Any]:
+    """Ringkasan untuk daftar run: tanpa output/diff/riwayat; input dipotong (dasbor tidak butuh isi penuh)."""
+    done_all = run.status == RunStatus.SUCCEEDED
+    steps = []
+    for i, step in enumerate(run.pipeline.steps):
+        if done_all or i < run.step_index:
+            state = "done"
+        elif i > run.step_index:
+            state = "pending"
+        elif run.status in (RunStatus.FAILED, RunStatus.CANCELLED):
+            state = "failed"
+        elif run.status == RunStatus.NEEDS_ATTENTION:
+            state = "attention"
+        else:
+            state = "active"
+        item = {"name": step.name, "state": state}
+        repair = getattr(step, "repair", None)
+        if repair is not None:
+            # putaran perbaikan hanya tercatat untuk langkah yang sedang jalan
+            here = i == run.step_index
+            on = state == "active" and run.current.role == "repair"
+            item["repair"] = {"name": repair.name, "state": "active" if on else "idle",
+                              "round": run.current.round if here else 0}
+        steps.append(item)
+    return {
+        "run_id": run.run_id, "pipeline": run.pipeline.name, "status": str(run.status), "label": run.label,
+        "data_class": run.data_class, "repo": run.input.repo,
+        "input_preview": run.input.text[:PREVIEW_CHARS], "step_index": run.step_index, "steps": steps,
+        "attempt": run.current.attempt, "error": run.error.model_dump(mode="json") if run.error else None,
+        "decision": {"action": run.decision.action, "by": run.decision.by} if run.decision else None,
+        "created_at": run.created_at, "updated_at": run.updated_at, "finished_at": run.finished_at,
+    }
+
+
 class Api:
     def __init__(self, store: RunStore, engine: Engine, pipelines: dict[str, PipelineSnapshot],
                  clients: Clients) -> None:
@@ -61,6 +99,7 @@ class Api:
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._auth, self._errors], client_max_size=256 * 1024)
         app.router.add_get("/healthz", self.healthz)
+        app.router.add_get("/v1/runs", self.list)
         app.router.add_post("/v1/runs", self.create)
         app.router.add_get("/v1/runs/{run_id}", self.get)
         app.router.add_post("/v1/runs/{run_id}/cancel", self.cancel)
@@ -149,8 +188,26 @@ class Api:
         self._audit(request, "create", run_id, "created")
         return web.json_response(view(res.run), status=201)  # dispatch oleh pemindai leader (≤ SCAN_INTERVAL_S)
 
+    async def list(self, request: web.Request) -> web.Response:
+        if (denied := self._scope(request, "runs:read", "runs:write", "runs:approve")) is not None:
+            return denied
+        try:
+            limit = min(LIST_MAX, max(1, int(request.query.get("limit", "20"))))
+        except ValueError:
+            return err(400, "invalid_request", "limit harus angka")
+        status = request.query.get("status")
+        if status is not None and status not in {s.value for s in RunStatus}:
+            return err(400, "invalid_request", f"status tidak dikenal: {status}")
+        runs = []
+        for run_id in await self.store.keys():
+            got = await self.store.get(run_id)
+            if got is not None and (status is None or got[0].status == status):
+                runs.append(got[0])
+        runs.sort(key=lambda r: r.created_at, reverse=True)
+        return web.json_response({"runs": [summary(r) for r in runs[:limit]], "total": len(runs)})
+
     async def get(self, request: web.Request) -> web.Response:
-        if (denied := self._scope(request, "runs:write", "runs:approve")) is not None:
+        if (denied := self._scope(request, "runs:read", "runs:write", "runs:approve")) is not None:
             return denied
         got = await self.store.get(request.match_info["run_id"])
         if got is None:

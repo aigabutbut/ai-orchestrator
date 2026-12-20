@@ -18,7 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .machine import Config
 
 CLIENT_NAME_PATTERN = r"^[a-z][a-z0-9-]{0,31}$"
-Scope = Literal["runs:write", "runs:approve"]
+Scope = Literal["runs:read", "runs:write", "runs:approve"]  # runs:read = dasbor (daftar + detail saja)
 
 
 class Client(BaseModel):
