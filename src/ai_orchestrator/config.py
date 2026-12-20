@@ -18,7 +18,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .machine import Config
 
 CLIENT_NAME_PATTERN = r"^[a-z][a-z0-9-]{0,31}$"
-Scope = Literal["runs:read", "runs:write", "runs:approve"]  # runs:read = dasbor (daftar + detail saja)
+# runs:read = baca saja; flows:write = edit profil agen & flow
+Scope = Literal["runs:read", "runs:write", "runs:approve", "flows:write"]
 
 
 class Client(BaseModel):
@@ -69,12 +70,9 @@ class Settings(BaseSettings):
     nats_user: str | None = None
     nats_password_file: str | None = None
     nats_connect_timeout: float = Field(default=10, gt=0)
-    pipelines_file: str = "/etc/ai-orchestrator/pipelines.json"
     orch_clients_json: str  # wajib: tanpa ini service menolak start
     ai_gateway_url: str = "http://192.168.18.175:8091"  # heavy: LLM_MAX_TOKENS_CAP 16384 (CONTRACTS §5.1)
     ai_gateway_key_file: str = "/run/secrets/ai-gateway-key"
-    agent_gateway_url: str = "http://192.168.18.176:8089"
-    agent_gateway_key_file: str = "/run/secrets/agent-gateway-key"
     http_host: str = "0.0.0.0"  # di dalam container; port dibatasi di compose
     http_port: int = Field(default=8093, ge=1, le=65535)
     metrics_port: int = Field(default=9121, ge=0, le=65535)  # 0 = mati
@@ -83,7 +81,6 @@ class Settings(BaseSettings):
     retry_base_s: float = Field(default=30, ge=1)
     retry_max_s: float = Field(default=600, ge=1)
     dispatch_giveup_s: float = Field(default=86400, ge=60)
-    max_run_budget_s: float = Field(default=86400, ge=60)
     retention_days: float = Field(default=30, gt=0)
     instance_id: str = Field(default_factory=socket.gethostname)
     log_level: str = "INFO"
@@ -107,6 +104,3 @@ class Settings(BaseSettings):
                       retry_max_s=self.retry_max_s, dispatch_giveup_s=self.dispatch_giveup_s,
                       retention_s=self.retention_days * 86400)
 
-    def pipeline_limits(self) -> dict[str, float]:
-        return {"cancel_grace_s": self.cancel_grace_s, "retry_max_s": self.retry_max_s,
-                "max_run_budget_s": self.max_run_budget_s}

@@ -3,21 +3,23 @@
 Orkestrator alur kerja **multi-langkah** di atas NATS JetStream untuk homelab AI, pasangan
 [ai-queue-worker](https://github.com/aigabutbut/ai-queue-worker).
 
-> **Status: langkah 1** (spesifikasi teruji: model, validasi pipeline, state machine). Belum ada service.
-> Alur pertama: software factory CoffeTip. Rencana: [docs/planning/](docs/planning/PRD.md), keputusan: [ADR 0001](docs/adr/0001-orchestrator.md).
+> **Status: v2** — profil agen dan flow berbentuk graf (node + sambungan) yang bisa disusun bebas di kanvas.
+> Detail API dan model: [docs/v2.md](docs/v2.md). Desain v1 (pipeline tetap) tinggal sebagai riwayat di
+> [docs/design.md](docs/design.md) dan [ADR 0001](docs/adr/0001-orchestrator.md).
 
 ## Apa
 
-- Menjalankan **run** berisi beberapa langkah berurutan, misalnya architect → qa → review manusia.
-- State run tahan restart (KV NATS, tulis dengan CAS), timeout / retry / cancel per langkah, dan gerbang
-  persetujuan manusia.
-- Pelaksana **pluggable** lewat adapter. Versi pertama: rute AI di ai-queue-worker dan agent-runner.
-  Berikutnya: n8n (webhook), lalu kandidat harness agen lain.
+- **Profil agen**: nama, peran, system prompt, rute antrean (`kind`), rute cadangan, parameter model.
+- **Flow**: graf node `input`, `agent`, `condition` (kata kunci atau tanya AI ya/tidak), `approval`, `output`,
+  `note`. Cabang paralel jalan bersamaan; node menunggu semua sumbernya selesai.
+- **Run**: menyimpan salinan flow + profil saat dimulai (edit flow tidak mengubah run yang sedang jalan).
+  State tahan restart (KV NATS, CAS), timeout / retry / cancel per node, gerbang persetujuan manusia.
+- Pelaksana: rute AI di ai-queue-worker (gateway `/v1/jobs`).
 
 ## Bukan
 
 - **Bukan pengganti n8n.** n8n tetap memegang jadwal, webhook, dan integrasi; n8n cukup memicu run
-  (`POST /v1/runs`) dan menerima hasilnya.
+  (`POST /v1/flows/{id}/runs`) dan menerima hasilnya.
 - Bukan scheduler, autoscaler, atau alat deploy. Orkestrator tidak pernah merge, push ke main, atau deploy.
 
 ## Hubungan dengan ai-queue-worker

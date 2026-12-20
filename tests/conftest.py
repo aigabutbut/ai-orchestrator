@@ -1,32 +1,56 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
+from ai_orchestrator.graph import fingerprint, snapshot
 from ai_orchestrator.machine import Config, new_run
-from ai_orchestrator.models import Output, RunInput
-from ai_orchestrator.pipelines import fingerprint, parse_pipelines
+from ai_orchestrator.models import AgentProfile, Flow, RunInput
 
-EXAMPLE = Path(__file__).parents[1] / "examples" / "pipelines.json"
 NOW = 1_000_000.0
-LIMITS = {"cancel_grace_s": 180, "retry_max_s": 600, "max_run_budget_s": 86400}
-OUT = Output(text="ok", size=2, sha256="0" * 64)
+
+AGENTS = {
+    "riset": AgentProfile(agent_id="riset", name="Periset", system_prompt="ROLE:riset", kind="analysis"),
+    "penulis": AgentProfile(agent_id="penulis", name="Penulis", system_prompt="ROLE:penulis",
+                            fallback_kind="cloud-analysis"),
+    "juri": AgentProfile(agent_id="juri", name="Juri", system_prompt="ROLE:juri"),
+    "awan": AgentProfile(agent_id="awan", name="Awan", kind="cloud-analysis"),
+}
 
 
-def example_data() -> dict:
-    return json.loads(EXAMPLE.read_text())
+def n(id_: str, type_: str, **kw) -> dict:
+    return {"id": id_, "type": type_, **kw}
 
 
-def snapshot(steps: list[dict] | None = None, name: str = "p"):
-    if steps is None:
-        return parse_pipelines(example_data(), **LIMITS)["coffeetip-factory"]
-    return parse_pipelines({"schema_version": 1, "pipelines": {name: {"steps": steps}}}, **LIMITS)[name]
+def e(src: str, dst: str, branch: str | None = None) -> dict:
+    return {"id": f"{src}-{dst}" + (f"-{branch}" if branch else ""), "source": src, "target": dst, "branch": branch}
 
 
-def start(steps: list[dict] | None = None, run_id: str = "r1", cfg: Config | None = None,
+# input → riset → penulis → output (linear)
+LINEAR = {"nodes": [n("in", "input"), n("riset", "agent", agent_id="riset", task="cari fakta"),
+                    n("tulis", "agent", agent_id="penulis"), n("out", "output")],
+          "edges": [e("in", "riset"), e("riset", "tulis"), e("tulis", "out")]}
+
+# input → (a, b paralel) → gabung → output
+PARALLEL = {"nodes": [n("in", "input"), n("a", "agent", agent_id="riset", retries=0),
+                      n("b", "agent", agent_id="juri", retries=0), n("gabung", "agent", agent_id="penulis"),
+                      n("out", "output")],
+            "edges": [e("in", "a"), e("in", "b"), e("a", "gabung"), e("b", "gabung"), e("gabung", "out")]}
+
+# input → kondisi(kata "urgent") → ya: approval → output ; tidak: penulis → output
+BRANCH = {"nodes": [n("in", "input"), n("cek", "condition", keywords=["urgent"]),
+                    n("izin", "approval"), n("tulis", "agent", agent_id="penulis"), n("out", "output"),
+                    n("catat", "note", text="hanya catatan")],
+          "edges": [e("in", "cek"), e("cek", "izin", "yes"), e("cek", "tulis", "no"), e("izin", "out"),
+                    e("tulis", "out")]}
+
+
+def flow(graph: dict | None = None, flow_id: str = "f1", data_class: str = "sensitive") -> Flow:
+    return Flow.model_validate({"flow_id": flow_id, "name": "Uji", "data_class": data_class,
+                                **(graph or LINEAR)})
+
+
+def start(graph: dict | None = None, run_id: str = "r1", text: str = "topik: kopi", cfg: Config | None = None,
           data_class: str = "sensitive"):
-    snap = snapshot(steps)
-    inp = RunInput(text="issue #1: tambah tombol", repo="aigabutbut/coffeetip", ref="main")
-    fp = fingerprint(snap, inp.model_dump(exclude_none=True), data_class)
-    return new_run(run_id=run_id, pipeline=snap, input_=inp, data_class=data_class, fingerprint=fp, now=NOW,
+    snap = snapshot(flow(graph, data_class=data_class), AGENTS)
+    inp = RunInput(text=text)
+    fp = fingerprint(snap, inp.model_dump(), data_class)
+    return new_run(run_id=run_id, snap=snap, input_=inp, data_class=data_class, fingerprint=fp, now=NOW,
                    cfg=cfg or Config())

@@ -1,8 +1,7 @@
-"""Model pipeline dan run (kanonik: docs/planning/CONTRACTS.md §3-§4, STATE_MACHINE.md §1-§2).
+"""Model v2: profil agen, flow graf (node + edge), dan run (kanonik: docs/v2.md).
 
-Pola: AWS Step Functions (definisi alur deklaratif, divalidasi sebelum dipakai) dan Temporal (run membawa
-salinan definisi yang dipakainya). Waktu disimpan sebagai epoch detik (float), sama dengan `lease_until`
-ai-queue-worker.
+Pola: OpenBot / n8n (workflow = node + edge yang diedit di kanvas, disimpan sebagai data) dan Temporal (run membawa
+salinan definisi yang dipakainya, jadi mengedit flow tidak mengubah run yang sedang jalan). Waktu = epoch detik.
 """
 
 from __future__ import annotations
@@ -10,36 +9,25 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag
 
-NAME_PATTERN = r"^[a-z][a-z0-9-]{0,31}$"
+ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,31}$"  # id agen / flow / node: aman dipakai di key KV dan child_id
 RUN_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
-# Disalin dari ai-queue-worker @ ac716d9 (kontrak gateway, bukan import): ai_worker.routes.KIND_PATTERN,
-# ai_worker.models.JOB_ID_PATTERN, agent_runner.models.REPO_PATTERN / REF_PATTERN.
+# Disalin dari ai-queue-worker (kontrak gateway, bukan import): ai_worker.routes.KIND_PATTERN,
+# ai_worker.models.JOB_ID_PATTERN.
 KIND_PATTERN = r"^[a-z][a-z0-9-]{1,31}$"
 JOB_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
-REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
-REF_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$"
 
-MAX_STEPS = 10
+MAX_NODES = 50
+MAX_EDGES = 100
 INPUT_TEXT_MAX = 65536
-RUN_INPUT = "run"  # sumber input_from: teks input run
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-# --- pipeline -----------------------------------------------------------------------------------------------
-
-
-def _check_fallback(step):
-    if step.fallback_kind is not None:
-        if step.retries < 1:
-            raise ValueError(f"{step.name}.fallback_kind butuh retries >= 1 (fallback dipakai di retry)")
-        if step.fallback_kind == step.kind:
-            raise ValueError(f"{step.name}.fallback_kind harus beda dari kind")
-    return step
+# --- profil agen ---------------------------------------------------------------------------------------------
 
 
 class AiParams(_Strict):
@@ -48,113 +36,109 @@ class AiParams(_Strict):
     max_tokens: int | None = Field(default=None, ge=1)
 
 
-class AiStep(_Strict):
-    name: str = Field(pattern=NAME_PATTERN)
-    target: Literal["ai"]
-    kind: str = Field(pattern=KIND_PATTERN)
-    system_prompt: str | None = Field(default=None, max_length=16384)
-    input_from: list[str] = Field(default_factory=lambda: [RUN_INPUT], min_length=1, max_length=MAX_STEPS)
+class AgentProfile(_Strict):
+    """Persona yang bisa dipakai di banyak flow: peran + rute antrean ai-queue-worker."""
+
+    agent_id: str = Field(pattern=ID_PATTERN)
+    name: str = Field(min_length=1, max_length=60)
+    role: str = Field(default="", max_length=200)  # deskripsi singkat untuk kartu/kanvas
+    avatar: str = Field(default="", max_length=8)  # emoji; kosong = avatar dari nama
+    system_prompt: str = Field(default="", max_length=16384)
+    kind: str = Field(default="general", pattern=KIND_PATTERN)  # rute antrean: general/heavy/analysis/cloud-...
+    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)  # retry ke rute ini (flow normal saja)
     params: AiParams | None = None
-    timeout_s: int = Field(ge=10, le=86400)
-    retries: int = Field(default=0, ge=0, le=2)
-    # Fallback cloud (OPEN_QUESTIONS Q5, diputuskan 2026-12-10): hanya untuk run `data_class: normal`. Attempt pertama
-    # tetap lokal (+ `routing.escalate_on_fail`: jawaban terpotong dioper worker ke cloud dalam job yang sama); retry
-    # (gagal/timeout, mis. PC mati) memakai kind ini. Run `sensitive` mengabaikannya (tidak pernah ke cloud).
-    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)
-
-    @model_validator(mode="after")
-    def _fallback_needs_retry(self) -> AiStep:
-        return _check_fallback(self)
+    updated_at: float = 0
 
 
-class Repair(_Strict):
-    """Technician: AI yang menulis diff baru saat langkah agent merah, lalu langkah agent diulang dengan diff itu.
-
-    Loop terbatas (pola Step Functions Catch → state perbaikan → kembali, dengan batas putaran). Output technician
-    tersimpan di `outputs[name]`; langkah sesudahnya bisa merujuk `name` = diff terakhir (fallback ke `patch_from`
-    langkah agent bila technician tidak pernah jalan).
-    """
-
-    name: str = Field(pattern=NAME_PATTERN)
-    kind: str = Field(pattern=KIND_PATTERN)
-    system_prompt: str | None = Field(default=None, max_length=16384)
-    params: AiParams | None = None
-    timeout_s: int = Field(ge=10, le=86400)
-    retries: int = Field(default=0, ge=0, le=2)
-    max_rounds: int = Field(ge=1, le=3)
-    # Fallback cloud (OPEN_QUESTIONS Q5, diputuskan 2026-12-10): hanya untuk run `data_class: normal`. Attempt pertama
-    # tetap lokal (+ `routing.escalate_on_fail`: jawaban terpotong dioper worker ke cloud dalam job yang sama); retry
-    # (gagal/timeout, mis. PC mati) memakai kind ini. Run `sensitive` mengabaikannya (tidak pernah ke cloud).
-    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)
-
-    @model_validator(mode="after")
-    def _fallback_needs_retry(self) -> Repair:
-        return _check_fallback(self)
+# --- flow --------------------------------------------------------------------------------------------------
 
 
-class AgentStep(_Strict):
-    name: str = Field(pattern=NAME_PATTERN)
-    target: Literal["agent"]
-    task: Literal["check", "test", "audit"]
-    patch_from: str | None = None
-    timeout_s: int = Field(ge=10, le=86400)
-    retries: int = Field(default=0, ge=0, le=2)
-    repair: Repair | None = None
-
-    @model_validator(mode="after")
-    def _repair_needs_patch(self) -> AgentStep:
-        if self.repair is not None and self.patch_from is None:
-            raise ValueError(f"{self.name}.repair butuh patch_from (technician memperbaiki diff)")
-        return self
+class _Node(_Strict):
+    id: str = Field(pattern=ID_PATTERN)
+    x: float = 0
+    y: float = 0
+    label: str = Field(default="", max_length=80)
 
 
-class HumanGate(_Strict):
-    name: str = Field(pattern=NAME_PATTERN)
-    gate: Literal["human"]
+class InputNode(_Node):
+    """Teks yang diketik saat flow dijalankan."""
+
+    type: Literal["input"]
+    hint: str = Field(default="", max_length=500)
 
 
-def _step_tag(v: Any) -> str | None:
-    if isinstance(v, dict):
-        return "human" if "gate" in v else v.get("target")
-    return "human" if isinstance(v, HumanGate) else getattr(v, "target", None)
+class AgentNode(_Node):
+    type: Literal["agent"]
+    agent_id: str | None = Field(default=None, pattern=ID_PATTERN)  # None = draf (jadi `problem`)
+    task: str = Field(default="", max_length=8000)  # instruksi khusus node ini, ditambah ke prompt
+    timeout_s: int = Field(default=900, ge=30, le=86400)
+    retries: int = Field(default=1, ge=0, le=2)
 
 
-Step = Annotated[
-    Annotated[AiStep, Tag("ai")] | Annotated[AgentStep, Tag("agent")] | Annotated[HumanGate, Tag("human")],
-    Discriminator(_step_tag),
+class ConditionNode(_Node):
+    """Cabang ya/tidak. `contains`: teks input memuat salah satu kata kunci. `ai`: agen menjawab YA/TIDAK."""
+
+    type: Literal["condition"]
+    mode: Literal["contains", "ai"] = "contains"
+    keywords: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=20)
+    question: str = Field(default="", max_length=2000)
+    agent_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    timeout_s: int = Field(default=300, ge=30, le=86400)
+    retries: int = Field(default=1, ge=0, le=2)
+
+
+class ApprovalNode(_Node):
+    """Menunggu pemilik setuju (lanjut) atau tolak (run gagal)."""
+
+    type: Literal["approval"]
+    note: str = Field(default="", max_length=2000)
+
+
+class OutputNode(_Node):
+    type: Literal["output"]
+
+
+class NoteNode(_Node):
+    """Catatan di kanvas; tidak dijalankan."""
+
+    type: Literal["note"]
+    text: str = Field(default="", max_length=4000)
+
+
+Node = Annotated[
+    Annotated[InputNode, Tag("input")] | Annotated[AgentNode, Tag("agent")]
+    | Annotated[ConditionNode, Tag("condition")] | Annotated[ApprovalNode, Tag("approval")]
+    | Annotated[OutputNode, Tag("output")] | Annotated[NoteNode, Tag("note")],
+    Discriminator("type"),
 ]
 
 
-class Pipeline(_Strict):
-    steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
-
-    @model_validator(mode="after")
-    def _refs(self) -> Pipeline:
-        seen: dict[str, Any] = {}  # nama → langkah / Repair yang sudah lewat
-        for step in self.steps:
-            names = [step.name] + ([step.repair.name] if isinstance(step, AgentStep) and step.repair else [])
-            for n in names:
-                if n in seen or n == RUN_INPUT or names.count(n) > 1:
-                    raise ValueError(f"nama langkah ganda/terlarang: {n}")
-            if isinstance(step, AiStep):
-                for src in step.input_from:
-                    if src != RUN_INPUT and not isinstance(seen.get(src), AiStep | AgentStep | Repair):
-                        raise ValueError(f"{step.name}.input_from {src!r} harus 'run' atau langkah otomatis "
-                                         "sebelumnya")
-            if isinstance(step, AgentStep) and step.patch_from is not None \
-                    and not isinstance(seen.get(step.patch_from), AiStep | Repair):
-                raise ValueError(f"{step.name}.patch_from {step.patch_from!r} harus langkah ai/technician sebelumnya")
-            seen[step.name] = step
-            if isinstance(step, AgentStep) and step.repair:
-                seen[step.repair.name] = step.repair
-        if all(isinstance(s, HumanGate) for s in self.steps):
-            raise ValueError("pipeline butuh minimal satu langkah otomatis")
-        return self
+class Edge(_Strict):
+    id: str = Field(pattern=ID_PATTERN)
+    source: str
+    target: str
+    branch: Literal["yes", "no"] | None = None  # wajib untuk edge keluar dari node condition
 
 
-class PipelineFile(_Strict):
-    schema_version: Literal[1]
-    pipelines: dict[Annotated[str, Field(pattern=NAME_PATTERN)], Pipeline] = Field(min_length=1)
+class Flow(_Strict):
+    flow_id: str = Field(pattern=ID_PATTERN)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=500)
+    data_class: Literal["sensitive", "normal"] = "sensitive"  # sensitive = tidak pernah ke rute cloud
+    nodes: list[Node] = Field(default_factory=list, max_length=MAX_NODES)
+    edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
+    updated_at: float = 0
+
+    def node(self, node_id: str) -> Any:
+        return next((n for n in self.nodes if n.id == node_id), None)
+
+
+class FlowSnapshot(_Strict):
+    """Flow + profil agen yang dipakainya, dibekukan saat run dibuat."""
+
+    flow: Flow
+    agents: dict[str, AgentProfile] = Field(default_factory=dict)
+    hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 # --- run ----------------------------------------------------------------------------------------------------
@@ -178,23 +162,19 @@ class Phase(StrEnum):
     WAITING = "waiting"
     STOPPING = "stopping"
     BACKOFF = "backoff"
+    EVALUATING = "evaluating"  # condition `contains`: engine membaca teks input lalu memilih cabang
+
+
+NodeStatus = Literal["pending", "running", "awaiting", "done", "skipped", "failed", "cancelled"]
+NODE_FINAL = frozenset({"done", "skipped", "failed", "cancelled"})
+LIVE_PHASES = frozenset({Phase.DISPATCHING, Phase.WAITING, Phase.STOPPING})  # mungkin ada child aktif
 
 
 class RunInput(_Strict):
     text: str = Field(min_length=1, max_length=INPUT_TEXT_MAX)
-    repo: str | None = Field(default=None, pattern=REPO_PATTERN)
-    ref: str | None = Field(default=None, pattern=REF_PATTERN)
-
-
-class PipelineSnapshot(_Strict):
-    name: str = Field(pattern=NAME_PATTERN)
-    hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    schema_version: Literal[1] = 1
-    steps: list[Step]
 
 
 class OutputRef(_Strict):
-    target: Literal["ai", "agent"]
     child_id: str = Field(pattern=JOB_ID_PATTERN)
 
 
@@ -204,26 +184,6 @@ class Output(_Strict):
     size: int = Field(ge=0)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
-    @model_validator(mode="after")
-    def _one(self) -> Output:
-        if (self.text is None) == (self.ref is None):
-            raise ValueError("isi tepat salah satu dari 'text' atau 'ref'")
-        return self
-
-
-class Current(_Strict):
-    role: Literal["main", "repair"] = "main"  # repair = child technician langkah agent ini
-    round: int = Field(default=0, ge=0)  # putaran perbaikan ke-n (0 = belum pernah diperbaiki)
-    attempt: int = Field(default=0, ge=0)
-    child_id: str | None = Field(default=None, pattern=JOB_ID_PATTERN)
-    phase: Phase | None = None
-    dispatch_first_at: float | None = None
-    accepted_at: float | None = None
-    deadline: float | None = None
-    not_before: float | None = None
-    cancel_deadline: float | None = None
-    last_error: str | None = Field(default=None, max_length=1000)
-
 
 class Decision(_Strict):
     action: Literal["approve", "reject"]
@@ -232,17 +192,34 @@ class Decision(_Strict):
     comment: str | None = Field(default=None, max_length=2000)
 
 
+class NodeState(_Strict):
+    status: NodeStatus = "pending"
+    phase: Phase | None = None
+    attempt: int = Field(default=0, ge=0)
+    child_id: str | None = Field(default=None, pattern=JOB_ID_PATTERN)
+    sources: list[str] = Field(default_factory=list)  # node asal input yang aktif (cabang terpilih)
+    output: Output | None = None  # None untuk node terusan (output/approval/condition): teks = gabungan sources
+    branch: Literal["yes", "no"] | None = None
+    decision: Decision | None = None
+    dispatch_first_at: float | None = None
+    deadline: float | None = None
+    not_before: float | None = None
+    cancel_deadline: float | None = None
+    last_error: str | None = Field(default=None, max_length=1000)
+    started_at: float | None = None
+    finished_at: float | None = None
+
+
 class RunError(_Strict):
     code: str
+    node: str | None = None
     message: str | None = Field(default=None, max_length=1000)
 
 
 class HistoryEntry(_Strict):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True, serialize_by_alias=True)
-
     at: float
     event: str
-    from_: str = Field(alias="from")
+    node: str | None = None
     to: str
     child_id: str | None = None
     by: str | None = None
@@ -250,18 +227,16 @@ class HistoryEntry(_Strict):
 
 
 class Run(_Strict):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     run_id: str = Field(pattern=RUN_ID_PATTERN)
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    pipeline: PipelineSnapshot
+    flow: FlowSnapshot
     input: RunInput
     data_class: Literal["sensitive", "normal"] = "sensitive"
     status: RunStatus
-    step_index: int = Field(default=0, ge=0)
-    current: Current = Field(default_factory=Current)
-    outputs: dict[str, Output] = Field(default_factory=dict)
-    decision: Decision | None = None
+    nodes: dict[str, NodeState] = Field(default_factory=dict)
     error: RunError | None = None
+    cancel_deadline: float | None = None
     history: list[HistoryEntry] = Field(default_factory=list)
     created_at: float
     updated_at: float
@@ -269,15 +244,9 @@ class Run(_Strict):
 
     @property
     def label(self) -> str:
-        """`status` atau `running/<fase>` (notasi tabel transisi)."""
-        return f"running/{self.current.phase}" if self.status == RunStatus.RUNNING else str(self.status)
+        return str(self.status)
 
 
-def child_id(run_id: str, step_index: int, attempt: int, round_: int = 0, role: str = "main") -> str:
-    """Id job anak deterministik (idempotent consumer): attempt yang sama selalu id yang sama.
-
-    Putaran perbaikan: technician `o-<run>-<i>-t<n>-<a>`, langkah agent ulang `o-<run>-<i>-q<n>-<a>`.
-    """
-    if round_ == 0:
-        return f"o-{run_id}-{step_index}-{attempt}"
-    return f"o-{run_id}-{step_index}-{'t' if role == 'repair' else 'q'}{round_}-{attempt}"
+def child_id(run_id: str, node_id: str, attempt: int) -> str:
+    """Id job anak deterministik (idempotent consumer): attempt yang sama selalu id yang sama."""
+    return f"o-{run_id}-{node_id}-{attempt}"

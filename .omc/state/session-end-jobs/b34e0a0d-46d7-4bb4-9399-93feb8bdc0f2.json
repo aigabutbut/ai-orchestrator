@@ -1,0 +1,361 @@
+{
+  "version": 1,
+  "jobId": "c921ac98-0801-499a-82ec-e5cea2b13d92",
+  "sessionId": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+  "scopeKey": "d906ede9aa156440f6718854ba28692b5494a1813417351fa9db7c8eed444f05",
+  "revision": 60,
+  "createdAt": "2026-12-20T03:28:49.015Z",
+  "updatedAt": "2026-12-20T03:29:21.255Z",
+  "producerGraceExpiresAt": "2026-12-20T03:29:19.015Z",
+  "bestEffortDeadlineAt": "2026-12-20T03:30:12.015Z",
+  "producers": {
+    "core": {
+      "state": "sealed",
+      "intentKey": "f4442817a8d32490f5510b8b39f81bd04cfb8e0c64d66f37912ee84a7e7c9219",
+      "payloadDigest": "f4442817a8d32490f5510b8b39f81bd04cfb8e0c64d66f37912ee84a7e7c9219",
+      "sealedAt": "2026-12-20T03:29:19.400Z",
+      "sealedBy": "recovery"
+    },
+    "wiki": {
+      "state": "no-op",
+      "sealedAt": "2026-12-20T03:28:49.015Z",
+      "sealedBy": "wiki-producer"
+    }
+  },
+  "actions": {
+    "foreground-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "febf6dba2f2536433960a07f7cedce72e946b43ced0896570df80f017b8914d2",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-12-20T03:29:19.085Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "b5f178d4-720d-4cb2-bb90-b86be7af6e6c",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:19.387Z"
+    },
+    "wiki-capture": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 0,
+      "idempotencyKey": "1719cd1ef5b51e0269b78c4cb8c9308c9c1f7b82fd1c067fc034c060f23863f5",
+      "payload": {},
+      "budgetMs": 9000,
+      "completedAt": "2026-12-20T03:28:49.015Z"
+    },
+    "team-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "cee6ac31df545408e1e822247ac249b3f8182a98a5fe8e448ae3b251e55bdee1",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-12-20T03:29:19.431Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "86f38ebe-e13e-4973-bbde-4f956e659b83",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:19.656Z"
+    },
+    "python-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "1f1370c4ac056606059d517e2f106b602d8cbcb04587b3fcc5f3b9f89e649cd0",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-12-20T03:29:19.687Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "ba049a4a-55cd-460c-ac82-dce58ac49f21",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:19.941Z"
+    },
+    "reply-cleanup": {
+      "class": "required",
+      "phase": "deferred-required",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "0b3a8b47c28b26d56aca004d4f572b96c118f16819c0d35162418816f9a5420a",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {}
+      },
+      "budgetMs": 9000,
+      "claimedAt": "2026-12-20T03:29:19.970Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "d84c2638-f633-4e0c-a28c-a9c83d8815fb",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:20.212Z"
+    },
+    "callback": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "d068ede2655bf89e0c0950e087d0603d7dcf45538e94f20a654d08c6f4841895",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-12-20T03:29:20.241Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "4abbd9dc-6fa7-4bda-a5ae-f2310e38e092",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:20.464Z"
+    },
+    "notification": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "89c0438ff63097ce04beb60efb87292ff68a7af350a0ee331f3de9dbf42d62fc",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-12-20T03:29:20.495Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "c502c6de-d3ac-4787-a5da-22987a665731",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:20.708Z"
+    },
+    "openclaw": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "31fe8f6e1cf204e27006de511df257326fdd98655122ca437013e8779ffc735b",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {},
+        "metrics": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "ended_at": "2026-12-20T03:29:19.264Z",
+          "reason": "other",
+          "agents_spawned": 0,
+          "agents_completed": 0,
+          "modes_used": []
+        }
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-12-20T03:29:20.743Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "3d9ca4aa-002e-4eb0-8efe-fe6a9efb101b",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:20.971Z"
+    },
+    "spawn-next": {
+      "class": "best-effort",
+      "phase": "deferred-best-effort",
+      "status": "completed",
+      "attempts": 1,
+      "idempotencyKey": "408951e1348d4a381fd7b22db242636c91151ee01597146cf28243ae3875d0be",
+      "payload": {
+        "transcriptPath": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+        "cwd": "/home/nonamyous/build/ai-orchestrator",
+        "reason": "other",
+        "input": {
+          "session_id": "b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2",
+          "transcript_path": "/home/nonamyous/.claude/projects/-home-nonamyous-build-ai-orchestrator/b34e0a0d-46d7-4bb4-9399-93feb8bdc0f2.jsonl",
+          "cwd": "/home/nonamyous/build/ai-orchestrator",
+          "scratchpad_dir": "/tmp/claude-1000/s/803561674042/scratchpad",
+          "prompt_id": "8ae80d18-15de-4dfb-8c12-2f387b0bb421",
+          "hook_event_name": "SessionEnd",
+          "reason": "other"
+        },
+        "initialTeamNames": [],
+        "openClawRouting": {}
+      },
+      "budgetMs": 2000,
+      "claimedAt": "2026-12-20T03:29:21.002Z",
+      "runner": {
+        "attempt": 1,
+        "runnerNonce": "86c70374-e02d-435d-b329-2424be8b7248",
+        "phase": "terminal",
+        "deadlineAt": "2026-12-20T03:29:29.023Z"
+      },
+      "lastOutcomeCode": "completed",
+      "completedAt": "2026-12-20T03:29:21.194Z"
+    }
+  },
+  "owner": null,
+  "phase": "complete",
+  "recoverableFailure": {
+    "reason": "actions-settled",
+    "releasedAt": "2026-12-20T03:29:21.224Z",
+    "ownerNonce": "722d88ee-9c3c-4efe-a89b-f108843d149c"
+  },
+  "completion": {
+    "completedAt": "2026-12-20T03:29:21.224Z",
+    "terminalDigest": "1f8684d8dd657299829fd848b5213e27a6c349f4cb184f130c80d21e05dafc98",
+    "terminalRevision": 59
+  }
+}

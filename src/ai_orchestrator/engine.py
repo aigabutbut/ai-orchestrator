@@ -1,8 +1,8 @@
-"""Engine: putaran pemindai leader (TECHNICAL_DESIGN §2): lease → semua run → observasi → decide → CAS → aksi.
+"""Engine: putaran pemindai leader: lease → semua run → observasi child tiap node → decide → CAS → aksi.
 
-Pola rekonsiliasi level-based (Kubernetes controller): setiap putaran membandingkan state tersimpan dengan status
-pelaksana. Aksi hanya dijalankan setelah CAS sukses (atau dari `noop` yang idempoten: kirim ulang child_id sama).
-Kebenaran = CAS per run + `child_id` deterministik (D8); lease hanya mencegah kerja ganda.
+Pola rekonsiliasi level-based (Kubernetes controller). Aksi hanya dijalankan setelah CAS sukses (atau dari `noop`
+yang idempoten: kirim ulang child_id sama). Kebenaran = CAS per run + `child_id` deterministik; lease hanya mencegah
+kerja ganda. Pelaksana = gateway ai-queue-worker (job LLM per node agent / kondisi ai).
 """
 
 from __future__ import annotations
@@ -12,19 +12,20 @@ import json
 import logging
 import random
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 from . import adapters as ad
 from . import metrics
 from .lease import KvLease, LeaseConflict
-from .machine import CHILD_TERMINAL, Config, Event, Result, decide, source_key, text_output
-from .models import TERMINAL, AgentStep, AiStep, Output, OutputRef, Phase, Run, RunStatus
-from .store import Conflict, RunStore
+from .machine import Config, Event, Result, decide, text_output
+from .models import TERMINAL, Output, OutputRef, Phase, Run, RunStatus
+from .store import Conflict, Stores
 
 log = logging.getLogger(__name__)
 
-CAS_ATTEMPTS = 5  # pola `request_cancel` ai-queue-worker
-INLINE_MAX = 32 * 1024  # output > 32 KB disimpan sebagai referensi ke child (CONTRACTS §3)
+CAS_ATTEMPTS = 5
+INLINE_MAX = 32 * 1024  # output > 32 KB disimpan sebagai referensi ke child
+JUDGE = "Jawab hanya dengan satu kata: YA atau TIDAK."
 
 
 class Unavailable(Exception):
@@ -32,11 +33,12 @@ class Unavailable(Exception):
 
 
 class Engine:
-    def __init__(self, store: RunStore, executors: Mapping[str, ad.Executor], *, lease: KvLease | None = None,
+    def __init__(self, stores: Stores, executor: ad.Executor, *, lease: KvLease | None = None,
                  cfg: Config | None = None, clock: Callable[[], float] = time.time,
                  rng: random.Random | None = None) -> None:
-        self.store = store
-        self.executors = executors
+        self.stores = stores
+        self.store = stores.runs
+        self.executor = executor
         self.lease = lease
         self.cfg = cfg or Config()
         self.clock = clock
@@ -76,49 +78,39 @@ class Engine:
             return False
 
     async def reconcile(self, run_id: str) -> Run | None:
-        """Satu run: observasi → apply. Mengembalikan state yang dibaca di awal (untuk metrik)."""
+        """Satu run: amati child setiap node lalu `tick`. Event per node membawa child_id, jadi event basi aman."""
         got = await self.store.get(run_id)
         if got is None:
             return None
-        for ev in await self._observe(got[0]):
-            if (await self.apply(run_id, ev)).outcome == "applied":
-                break  # state berubah: observasi sisanya basi, putaran berikut mengamati ulang
-        return got[0]
-
-    async def _observe(self, run: Run) -> list[Event]:
+        run = got[0]
         if run.status in TERMINAL:
-            return [Event("sweep")]
-        c = run.current
-        if run.status == RunStatus.CANCELLING:
-            st = await self._status(run)
-            return [*([st] if st and st.type in CHILD_TERMINAL else []), Event("grace_passed"), Event("tick")]
-        if run.status != RunStatus.RUNNING:
-            return []  # awaiting_approval / needs_attention: digerakkan API
-        if c.phase == Phase.DISPATCHING:
-            return [Event("dispatch_giveup"), Event("tick")]
-        if c.phase == Phase.BACKOFF:
-            return [Event("backoff_elapsed")]
-        st = await self._status(run)
-        if c.phase == Phase.WAITING:
-            return [*([st] if st else []), Event("deadline_passed")]
-        return [*([st] if st else []), Event("grace_passed"), Event("tick")]  # stopping
+            await self.apply(run_id, Event("sweep"))
+            return run
+        if run.status == RunStatus.NEEDS_ATTENTION:
+            return run  # digerakkan API (cancel)
+        for nid, st in run.nodes.items():
+            if st.status == "running" and st.phase in (Phase.WAITING, Phase.STOPPING):
+                ev = await self._status(nid, st.child_id)
+                if ev is not None:
+                    await self.apply(run_id, ev)
+        await self.apply(run_id, Event("tick"))
+        return run
 
-    async def _status(self, run: Run) -> Event | None:
-        cid = run.current.child_id
-        st = await self._executor(run).status(cid)
+    async def _status(self, nid: str, cid: str) -> Event | None:
+        st = await self.executor.status(cid)
         if isinstance(st, ad.Transient):
-            metrics.EXECUTOR_ERRORS.labels(self._target(run), "transient").inc()
+            metrics.EXECUTOR_ERRORS.labels("ai", "transient").inc()
         match st:
             case ad.Succeeded(text):
-                return Event("child_succeeded", cid, output=self._output(run, text))
+                return Event("child_succeeded", nid, cid, output=self._output(cid, text))
             case ad.ChecksFailed(summary):
-                return Event("child_checks_failed", cid, error=summary)
+                return Event("child_failed", nid, cid, error=summary)
             case ad.Failed(error):
-                return Event("child_failed", cid, error=error)
+                return Event("child_failed", nid, cid, error=error)
             case ad.Cancelled():
-                return Event("child_cancelled", cid)
+                return Event("child_cancelled", nid, cid)
             case ad.Missing():
-                return Event("child_missing", cid)
+                return Event("child_missing", nid, cid)
         return None  # Pending / Transient: tunggu
 
     # --- tulis + aksi ---------------------------------------------------------------------------------------
@@ -148,96 +140,114 @@ class Engine:
     async def _execute(self, run: Run, res: Result) -> None:
         for act in res.actions:
             if act.type == "dispatch":
-                ev = await self._dispatch(run)
+                ev = await self._dispatch(run, act.node)
+                if ev is not None:
+                    await self.apply(run.run_id, ev)
+            elif act.type == "evaluate":
+                ev = await self._evaluate(run, act.node)
                 if ev is not None:
                     await self.apply(run.run_id, ev)
             elif act.type == "cancel_child" and act.child_id:
-                await self._executor(run).cancel(act.child_id, f"orchestrator run {run.run_id}")
+                await self.executor.cancel(act.child_id, f"orchestrator run {run.run_id}")
             elif act.type == "alert":
-                log.warning("run butuh perhatian", extra={"run_id": run.run_id, "error": run.error and run.error.code})
+                log.warning("run butuh perhatian", extra={"run_id": run.run_id, "node": act.node,
+                                                          "error": run.error and run.error.code})
 
-    async def _dispatch(self, run: Run) -> Event | None:
-        cid = run.current.child_id
+    async def _dispatch(self, run: Run, nid: str) -> Event | None:
+        st = run.nodes[nid]
+        if st.phase != Phase.DISPATCHING:
+            return None
         try:
-            spec = await self.child_spec(run)
+            spec = await self.child_spec(run, nid)
         except Unavailable:
             return None
-        except LookupError as exc:  # output sumber hilang / sha256 tidak cocok (R30)
-            return Event("input_unavailable", cid, error=str(exc))
-        match await self._executor(run).dispatch(spec):
+        except LookupError as exc:  # output sumber hilang / sha256 tidak cocok
+            return Event("input_unavailable", nid, st.child_id, error=str(exc))
+        match await self.executor.dispatch(spec):
             case ad.Accepted():
-                return Event("dispatch_accepted", cid)
+                return Event("dispatch_accepted", nid, st.child_id)
             case ad.Rejected(error):
-                metrics.EXECUTOR_ERRORS.labels(spec.target, "rejected").inc()
-                return Event("dispatch_rejected", cid, error=error)
-        metrics.EXECUTOR_ERRORS.labels(spec.target, "transient").inc()
-        return None  # Transient: R3, tick berikut kirim ulang
+                metrics.EXECUTOR_ERRORS.labels("ai", "rejected").inc()
+                return Event("dispatch_rejected", nid, st.child_id, error=error)
+        metrics.EXECUTOR_ERRORS.labels("ai", "transient").inc()
+        return None  # Transient: tick berikut kirim ulang
 
-    @staticmethod
-    def _target(run: Run) -> str:
-        return "ai" if run.current.role == "repair" else run.pipeline.steps[run.step_index].target
+    async def _evaluate(self, run: Run, nid: str) -> Event | None:
+        """Kondisi `contains`: cabang ya bila teks input memuat salah satu kata kunci (tanpa beda huruf besar)."""
+        if run.nodes[nid].phase != Phase.EVALUATING:
+            return None
+        try:
+            text = (await self.text(run, nid)).casefold()
+        except Unavailable:
+            return None
+        except LookupError:
+            text = ""
+        node = run.flow.flow.node(nid)
+        hit = any(k.casefold() in text for k in node.keywords)
+        return Event("evaluated", nid, branch="yes" if hit else "no")
 
-    def _executor(self, run: Run) -> ad.Executor:
-        return self.executors[self._target(run)]
-
-    def _output(self, run: Run, text: str) -> Output:
+    def _output(self, cid: str, text: str) -> Output:
         if len(text.encode()) <= INLINE_MAX:
             return text_output(text)
-        return Output(ref=OutputRef(target=self._target(run), child_id=run.current.child_id), size=len(text.encode()),
+        return Output(ref=OutputRef(child_id=cid), size=len(text.encode()),
                       sha256=hashlib.sha256(text.encode()).hexdigest())
 
-    # --- body child (CONTRACTS §5) --------------------------------------------------------------------------
+    # --- body child (gateway ai-queue-worker /v1/jobs, schema 3) ---------------------------------------------
 
-    async def child_spec(self, run: Run) -> ad.ChildSpec:
-        step, c = run.pipeline.steps[run.step_index], run.current
-        meta = {"orchestrator_run": run.run_id, "step": step.name, "attempt": c.attempt}
-        if c.role == "repair":
-            rep = step.repair
-            prompt = await self._blocks(run, [("input", "run"), ("diff", rep.name), (f"hasil {step.name}", step.name)])
-            return ad.ChildSpec("ai", c.child_id, self._ai_body(run, rep, prompt, {**meta, "round": c.round}))
-        if isinstance(step, AiStep):
-            prompt = await self._blocks(run, [("input" if s == "run" else s, s) for s in step.input_from])
-            return ad.ChildSpec("ai", c.child_id, self._ai_body(run, step, prompt, meta))
-        assert isinstance(step, AgentStep)
-        patch_src = step.repair.name if step.repair else step.patch_from
-        return ad.ChildSpec("agent", c.child_id, {
-            "schema_version": 1, "job_id": c.child_id, "repo": run.input.repo, "ref": run.input.ref or "main",
-            "task": step.task, "patch": await self._text(run, patch_src) if patch_src else None,
-            "metadata": {**meta, "round": c.round}})
-
-    @staticmethod
-    def _ai_body(run: Run, spec, prompt: str, meta: dict) -> dict:
-        body = {"schema_version": 3, "job_id": run.current.child_id, "kind": spec.kind, "prompt": prompt,
-                "data_class": run.data_class, "metadata": meta}
-        if spec.fallback_kind and run.data_class == "normal":  # run sensitive tidak pernah ke cloud
-            if run.current.attempt > 1:
-                body["kind"] = spec.fallback_kind  # retry (lokal gagal/timeout) -> rute cloud
-                meta["fallback_from"] = spec.kind
+    async def child_spec(self, run: Run, nid: str) -> ad.ChildSpec:
+        st, node = run.nodes[nid], run.flow.flow.node(nid)
+        profile = run.flow.agents[node.agent_id]
+        blocks = [f"## {self.title(run, s)}\n{await self.text(run, s)}" for s in st.sources]
+        system = profile.system_prompt
+        if node.type == "condition":
+            blocks.append(f"## Pertanyaan\n{node.question}\n\n{JUDGE}")
+            system = f"{system}\n\n{JUDGE}".strip()
+        elif node.task.strip():
+            blocks.append(f"## Tugas\n{node.task}")
+        body = {"schema_version": 3, "job_id": st.child_id, "kind": profile.kind, "prompt": "\n\n".join(blocks),
+                "data_class": run.data_class,
+                "metadata": {"orchestrator_run": run.run_id, "step": nid, "agent": profile.agent_id,
+                             "attempt": st.attempt}}
+        if profile.fallback_kind and run.data_class == "normal":  # run sensitive tidak pernah ke cloud
+            if st.attempt > 1:
+                body["kind"] = profile.fallback_kind  # retry (lokal gagal/timeout) -> rute cadangan
+                body["metadata"]["fallback_from"] = profile.kind
             else:
                 body["routing"] = {"escalate_on_fail": True}  # jawaban terpotong -> worker oper ke cloud
-        if spec.system_prompt is not None:
-            body["system_prompt"] = spec.system_prompt
-        if spec.params is not None:
-            body["params"] = spec.params.model_dump(exclude_none=True)
-        return body
+        if system:
+            body["system_prompt"] = system
+        if profile.params is not None:
+            body["params"] = profile.params.model_dump(exclude_none=True)
+        return ad.ChildSpec("ai", st.child_id, body)
 
-    async def _blocks(self, run: Run, parts: list[tuple[str, str]]) -> str:
-        return "\n\n".join([f"## {title}\n{await self._text(run, src)}" for title, src in parts])
+    @staticmethod
+    def title(run: Run, nid: str) -> str:
+        node = run.flow.flow.node(nid)
+        if node.label:
+            return node.label
+        if node.type == "input":
+            return "Input"
+        if getattr(node, "agent_id", None) in run.flow.agents:
+            return run.flow.agents[node.agent_id].name
+        return nid
 
-    async def _text(self, run: Run, src: str) -> str:
-        if src == "run":
+    async def text(self, run: Run, nid: str) -> str:
+        """Teks output node: hasil child, input run, atau gabungan sumbernya (node terusan)."""
+        st, node = run.nodes[nid], run.flow.flow.node(nid)
+        if node.type == "input":
             return run.input.text
-        key = source_key(run, src)
-        if key is None:
-            raise LookupError(f"output {src!r} tidak ada")
-        out = run.outputs[key]
+        out = st.output
+        if out is None:
+            if len(st.sources) == 1:
+                return await self.text(run, st.sources[0])
+            return "\n\n".join([f"## {self.title(run, s)}\n{await self.text(run, s)}" for s in st.sources])
         if out.text is not None:
             return out.text
-        got = await self.executors[out.ref.target].fetch_output(out.ref.child_id)
+        got = await self.executor.fetch_output(out.ref.child_id)
         if isinstance(got, ad.Transient):
             raise Unavailable(got.error)
         if isinstance(got, ad.Missing) or hashlib.sha256(got.encode()).hexdigest() != out.sha256:
-            raise LookupError(f"output {src!r} ({out.ref.child_id}) hilang atau berubah")
+            raise LookupError(f"output {nid!r} ({out.ref.child_id}) hilang atau berubah")
         return got
 
 

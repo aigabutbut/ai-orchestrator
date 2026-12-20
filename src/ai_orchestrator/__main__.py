@@ -1,6 +1,6 @@
-"""Proses utama: config → pipeline → NATS (bucket milik admin) → API + metrik + pemindai leader; SIGTERM rapi.
+"""Proses utama: config → NATS (bucket milik admin) → API + metrik + pemindai leader; SIGTERM rapi.
 
-Kode keluar (pola ai-queue-worker): 2 = konfigurasi / PIPELINES_FILE tidak valid; 1 = NATS tak terjangkau; 0 = normal.
+Kode keluar (pola ai-queue-worker): 2 = konfigurasi tidak valid; 1 = NATS tak terjangkau; 0 = normal.
 """
 
 from __future__ import annotations
@@ -21,13 +21,12 @@ from nats.js.errors import BucketNotFoundError
 from prometheus_client import start_http_server
 from pydantic import ValidationError
 
-from .adapters import AgentGateway, AiGateway
+from .adapters import AiGateway
 from .api import Api
 from .config import Settings
 from .engine import Engine, lease_codec
 from .lease import KvLease
-from .pipelines import PipelineError, load_pipelines
-from .store import LEADER_BUCKET, RUNS_BUCKET, RunStore
+from .store import LEADER_BUCKET, RUNS_BUCKET, Stores
 
 log = logging.getLogger("ai_orchestrator")
 _RESERVED = set(vars(logging.LogRecord("x", 0, "x", 0, "x", None, None))) | {"message", "asctime", "taskName"}
@@ -77,7 +76,7 @@ def nats_options(s: Settings) -> dict[str, Any]:
     return opts
 
 
-async def serve(s: Settings, pipelines, opts: dict[str, Any]) -> int:
+async def serve(s: Settings, opts: dict[str, Any]) -> int:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -92,17 +91,15 @@ async def serve(s: Settings, pipelines, opts: dict[str, Any]) -> int:
     runs_kv, leader_kv = buckets
 
     ai = AiGateway.from_key_file(s.ai_gateway_url, s.ai_gateway_key_file)
-    agent = AgentGateway.from_key_file(s.agent_gateway_url, s.agent_gateway_key_file)
-    store = RunStore(runs_kv)
+    stores = Stores(runs_kv)
     lease = KvLease(leader_kv, "leader", ttl=s.lease_ttl_s, **lease_codec(s.instance_id))
-    engine = Engine(store, {"ai": ai, "agent": agent}, lease=lease, cfg=s.machine_config())
-    runner = web.AppRunner(Api(store, engine, pipelines, s.clients).app(), access_log=None)
+    engine = Engine(stores, ai, lease=lease, cfg=s.machine_config())
+    runner = web.AppRunner(Api(stores, engine, s.clients).app(), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, s.http_host, s.http_port).start()
     if s.metrics_port:
         start_http_server(s.metrics_port)
-    log.info("orkestrator siap", extra={"port": s.http_port, "pipelines": sorted(pipelines),
-                                        "ai_gateway": s.ai_gateway_url, "agent_gateway": s.agent_gateway_url})
+    log.info("orkestrator siap", extra={"port": s.http_port, "version": 2, "ai_gateway": s.ai_gateway_url})
 
     while not stop.is_set():
         try:
@@ -117,7 +114,6 @@ async def serve(s: Settings, pipelines, opts: dict[str, Any]) -> int:
     with contextlib.suppress(Exception):
         await lease.release()
     await ai.aclose()
-    await agent.aclose()
     with contextlib.suppress(Exception):
         await asyncio.wait_for(nc.drain(), 10)
     return 0
@@ -132,13 +128,8 @@ def main() -> int:
         return 2
     setup_logging(settings.log_level)
     try:
-        pipelines = load_pipelines(settings.pipelines_file, **settings.pipeline_limits())
-    except PipelineError as exc:
-        log.error("PIPELINES_FILE tidak valid", extra={"error": str(exc)})
-        return 2
-    try:
         opts = nats_options(settings)
-        return asyncio.run(serve(settings, pipelines, opts))
+        return asyncio.run(serve(settings, opts))
     except (TimeoutError, OSError) as exc:
         log.error("gagal start", extra={"error": repr(exc)})
         return 1
