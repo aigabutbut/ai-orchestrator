@@ -1,19 +1,19 @@
-"""E2E kontrak (IMPLEMENTATION_PLAN §6): orkestrator dari source vs ai-queue-worker + agent-runner yang DIPIN.
+"""E2E kontrak v2: orkestrator dari source vs ai-queue-worker yang DIPIN.
 
 Pelaksana dijalankan dari checkout ai-queue-worker di commit yang dipin (`AQW_SRC`, CI: env `AQW_REF`), dengan
-helper E2E-nya sendiri: nats-server mode `auth` dari `docker-compose.nats.yml` commit itu, worker + gateway,
-agent-runner + gateway-nya (sandbox Docker asli). LLM = `fake_llm.py`. Tiap pelaksana login dengan user NATS-nya,
-orkestrator dengan `aiq-orchestrator` (bucket dibuat admin lewat `scripts/ensure_orchestrator_kv.py`).
-Tanpa `AQW_SRC` / nats-server / docker → dilewati.
+helper E2E-nya sendiri: nats-server mode `auth` dari `docker-compose.nats.yml` commit itu, worker + gateway.
+LLM = `fake_llm.py`. Profil agen & flow dibuat lewat API (klien `studio`). Orkestrator login sebagai
+`aiq-orchestrator` (bucket dibuat admin lewat `scripts/ensure_orchestrator_kv.py`).
+Tanpa `AQW_SRC` / nats-server → dilewati.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -22,7 +22,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import httpx
 import nats
 import pytest
 import pytest_asyncio
@@ -41,37 +40,51 @@ NATS_BIN = find_nats_server() if AQW else None
 pytestmark = [
     pytest.mark.e2e,
     pytest.mark.asyncio(loop_scope="module"),
-    pytest.mark.skipif(not AQW or NATS_BIN is None or shutil.which("docker") is None,
-                       reason="butuh AQW_SRC (ai-queue-worker dipin), nats-server, dan docker"),
+    pytest.mark.skipif(not AQW or NATS_BIN is None, reason="butuh AQW_SRC (ai-queue-worker dipin) dan nats-server"),
 ]
 
-AI_KEY, RUNNER_KEY = "ai-gw-e2e", "runner-gw-e2e"
-KEYS = {"n8n": "orch-n8n-e2e", "n8n-approve": "orch-approve-e2e"}
+AI_KEY = "ai-gw-e2e"
+KEYS = {"studio": "orch-studio-e2e", "n8n": "orch-n8n-e2e", "approve": "orch-approve-e2e"}
 ROUTES = {"general": {"subject": "jobs.ai.process", "backend_id": "b1"},
           "cloud-analysis": {"subject": "jobs.ai.cloud.analysis", "backend_id": "cloud-b", "provider": "cloud",
                              "data_class": "normal"}}
+AGENTS = [{"agent_id": r, "name": r.title(), "system_prompt": f"ROLE:{r}", "kind": "general"}
+          for r in ("riset", "kritik", "gabung", "lambat", "gen", "pakai", "biasa")]
+AGENTS.append({"agent_id": "awan", "name": "Awan", "system_prompt": "ROLE:awan", "kind": "cloud-analysis"})
 
 
-def ai(name: str, *, timeout: int = 60, kind: str = "general", **kw) -> dict:
-    return {"name": name, "target": "ai", "kind": kind, "timeout_s": timeout, "system_prompt": f"ROLE:{name}", **kw}
+def n(id_: str, type_: str, **kw) -> dict:
+    return {"id": id_, "type": type_, **kw}
 
 
-PIPELINES = {"schema_version": 1, "pipelines": {
-    "factory": {"steps": [
-        ai("architect"),
-        ai("builder", input_from=["run", "architect"]),
-        {"name": "qa", "target": "agent", "task": "test", "patch_from": "builder", "timeout_s": 600,
-         "repair": {"name": "technician", "kind": "general", "timeout_s": 60, "max_rounds": 2,
-                    "system_prompt": "ROLE:technician"}},
-        ai("security", input_from=["run", "technician", "qa"]),
-        {"name": "review", "gate": "human"}]},
-    "slow": {"steps": [ai("lambat", timeout=10, retries=1)]},
-    "cloud": {"steps": [ai("awan", kind="cloud-analysis")]},
-    "big": {"steps": [ai("gen"), {"name": "tahan", "gate": "human"}, ai("pakai", input_from=["gen"])]},
-    "plain": {"steps": [ai("biasa")]},
-}}
+def e(src: str, dst: str, branch: str | None = None) -> dict:
+    return {"id": f"{src}-{dst}", "source": src, "target": dst, "branch": branch}
+
+
+def agent_flow(*agents: str, timeout: int = 60, retries: int = 0) -> dict:
+    """input → agen berurutan → output."""
+    ids = ["in", *agents, "out"]
+    nodes = [n("in", "input"), *[n(a, "agent", agent_id=a, timeout_s=timeout, retries=retries) for a in agents],
+             n("out", "output")]
+    return {"nodes": nodes, "edges": [e(a, b) for a, b in itertools.pairwise(ids)]}
+
+
+FLOWS = {
+    # input → (riset ‖ kritik) → gabung → kondisi "lanjut" → ya: approval → output ; tidak: output-tolak
+    "studio": {"nodes": [n("in", "input"), n("riset", "agent", agent_id="riset"),
+                         n("kritik", "agent", agent_id="kritik"), n("gabung", "agent", agent_id="gabung"),
+                         n("cek", "condition", keywords=["ok"]), n("izin", "approval"), n("out", "output"),
+                         n("tolak", "output")],
+               "edges": [e("in", "riset"), e("in", "kritik"), e("riset", "gabung"), e("kritik", "gabung"),
+                         e("gabung", "cek"), e("cek", "izin", "yes"), e("cek", "tolak", "no"), e("izin", "out")]},
+    "slow": agent_flow("lambat", timeout=30, retries=1),
+    "cloud": {**agent_flow("awan"), "data_class": "normal"},
+    "big": {"nodes": [n("in", "input"), n("gen", "agent", agent_id="gen"), n("tahan", "approval"),
+                      n("pakai", "agent", agent_id="pakai"), n("out", "output")],
+            "edges": [e("in", "gen"), e("gen", "tahan"), e("tahan", "pakai"), e("pakai", "out")]},
+    "plain": agent_flow("biasa"),
+}
 LOGIN = {"admin": "NATS_ADMIN_PASSWORD", "aiq-worker": "NATS_WORKER_PASSWORD", "aiq-gateway": "NATS_GATEWAY_PASSWORD",
-         "agent-runner": "NATS_RUNNER_PASSWORD", "agent-gateway": "NATS_RUNNER_GATEWAY_PASSWORD",
          "aiq-orchestrator": "NATS_ORCHESTRATOR_PASSWORD"}
 
 
@@ -110,26 +123,6 @@ class ContractStack(AuthStack):  # type: ignore[misc,valid-type]
         return [c for c in calls if role is None or c["role"] == role]
 
 
-def make_repo(root: Path) -> Path:
-    """Repo node kecil: `npm test` hijau hanya bila feature.txt berisi "ok"."""
-    root.mkdir()
-    pkg = {"name": "app", "version": "1.0.0", "private": True, "scripts": {"test": "node test.js"}}
-    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
-            "packages": {"": {"name": "app", "version": "1.0.0"}}}
-    (root / "package.json").write_text(json.dumps(pkg))
-    (root / "package-lock.json").write_text(json.dumps(lock))
-    (root / "test.js").write_text(
-        "const fs = require('fs');\n"
-        "const v = fs.existsSync('feature.txt') ? fs.readFileSync('feature.txt', 'utf8').trim() : '';\n"
-        "if (v !== 'ok') { console.error('feature.txt harus ok, dapat: ' + v); process.exit(1); }\n"
-        "console.log('lulus');\n")
-    git = ["git", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid"]
-    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
-    subprocess.run([*git, "add", "."], cwd=root, check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "awal"], cwd=root, check=True)
-    return root
-
-
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
     s = ContractStack(tmp_path_factory.mktemp("contract"), NATS_BIN)
@@ -151,7 +144,8 @@ async def svc(stack: ContractStack) -> dict:
 
     procs: dict[str, WorkerProc] = {}
     common = {"ROUTES_JSON": json.dumps(ROUTES), "BACKEND_ID": "b1", "CANCEL_ENABLED": "true",
-              "LLM_CANCEL_VERIFIED": "true", "KV_MAX_RESULT_BYTES": "1024"}  # hasil besar → stream (result_ref)
+              "LLM_CANCEL_VERIFIED": "true", "KV_MAX_RESULT_BYTES": "1024",  # hasil besar → stream (result_ref)
+              "JOB_TIMEOUT": "120"}  # > timeout node 30 dtk, supaya timeout orkestrator yang duluan (FS-08)
     procs["worker"] = stack.start_worker("worker", **common, **login("aiq-worker"))
     assert await procs["worker"].wait_ready(), procs["worker"].log
     clients = {"orchestrator": {"key_sha256": sha(AI_KEY), "kinds": ["*"]}}  # kind lokal saja (D16 ADR)
@@ -159,48 +153,37 @@ async def svc(stack: ContractStack) -> dict:
                                            **login("aiq-gateway"))
     assert await procs["gateway"].wait_ready(marker="gateway siap"), procs["gateway"].log
 
-    repo = make_repo(w / "app")
-    runner_port = free_port()
-    base = {**env, "PYTHONPATH": str(Path(AQW) / "src"), "NATS_URL": stack.nats_url, "RUNNER_ID": "e2e-runner",
-            "WORK_DIR": str(w / "runner-work"), "REPOS": json.dumps({"demo/app": {"url": f"file://{repo}"}}),
-            "MAX_ATTEMPTS": "1", "NATS_MAX_DELIVER": "3", "NATS_ACK_WAIT": "30", "NATS_NAK_DELAY": "1",
-            "JOB_TIMEOUT": "300", "STEP_TIMEOUT": "240", "METRICS_PORT": "0", "SHUTDOWN_TIMEOUT": "5",
-            "ALIVE_FILE": str(w / "runner.alive"), "GATEWAY_PORT": str(runner_port), "GATEWAY_API_KEY": RUNNER_KEY,
-            "NATS_CONNECT_TIMEOUT": "10", "CANCEL_ENABLED": "true", "SANDBOX_NETWORK_PREFIX": "orche2e",
-            "SANDBOX_USER": f"{os.getuid()}:{os.getgid()}"}
-    for name, module, marker in (("agent-runner", "agent_runner", "agent-runner siap"),
-                                 ("agent-gateway", "agent_runner.gateway", "gateway runner siap")):
-        p = stack._spawn([sys.executable, "-m", module], f"{name}.log", env={**base, **login(name)})
-        procs[name] = WorkerProc(p, w / f"{name}.log")
-        assert await procs[name].wait_ready(marker=marker), procs[name].log
-
     (w / "nats-password").write_text(NATS_PASSWORDS["NATS_ORCHESTRATOR_PASSWORD"])
     (w / "ai-key").write_text(AI_KEY)
-    (w / "runner-key").write_text(RUNNER_KEY)
-    (w / "pipelines.json").write_text(json.dumps(PIPELINES))
     orch_port = free_port()
-    orch_clients = {"n8n": {"key_sha256": sha(KEYS["n8n"]), "scopes": ["runs:write"]},
-                    "n8n-approve": {"key_sha256": sha(KEYS["n8n-approve"]), "scopes": ["runs:approve"]}}
+    orch_clients = {"studio": {"key_sha256": sha(KEYS["studio"]),
+                               "scopes": ["runs:read", "runs:write", "runs:approve", "flows:write"]},
+                    "n8n": {"key_sha256": sha(KEYS["n8n"]), "scopes": ["runs:write"]},
+                    "approve": {"key_sha256": sha(KEYS["approve"]), "scopes": ["runs:approve"]}}
     orch_env = {**env, "NATS_URL": stack.nats_url, "NATS_USER": "aiq-orchestrator",
-                "NATS_PASSWORD_FILE": str(w / "nats-password"), "PIPELINES_FILE": str(w / "pipelines.json"),
-                "ORCH_CLIENTS_JSON": json.dumps(orch_clients),
+                "NATS_PASSWORD_FILE": str(w / "nats-password"), "ORCH_CLIENTS_JSON": json.dumps(orch_clients),
                 "AI_GATEWAY_URL": f"http://127.0.0.1:{stack.gateway_port}", "AI_GATEWAY_KEY_FILE": str(w / "ai-key"),
-                "AGENT_GATEWAY_URL": f"http://127.0.0.1:{runner_port}",
-                "AGENT_GATEWAY_KEY_FILE": str(w / "runner-key"), "HTTP_HOST": "127.0.0.1",
+                "HTTP_HOST": "127.0.0.1",
                 "HTTP_PORT": str(orch_port), "METRICS_PORT": "0", "SCAN_INTERVAL_S": "1", "CANCEL_GRACE_S": "10",
                 "RETRY_BASE_S": "1", "RETRY_MAX_S": "2", "INSTANCE_ID": "orch-e2e"}
     p = stack._spawn([sys.executable, "-m", "ai_orchestrator"], "orchestrator.log", env=orch_env)
     procs["orchestrator"] = WorkerProc(p, w / "orchestrator.log")
     assert await procs["orchestrator"].wait_ready(marker="orkestrator siap"), procs["orchestrator"].log
     procs["orchestrator"].port = orch_port  # type: ignore[attr-defined]
-    procs["agent-gateway"].port = runner_port  # type: ignore[attr-defined]
+    for a in AGENTS:
+        code, out = await asyncio.to_thread(api, orch_port, "POST", "/v1/agents", a, "studio")
+        assert code == 201, out
+    for flow_id, graph in FLOWS.items():
+        code, out = await asyncio.to_thread(api, orch_port, "POST", "/v1/flows",
+                                            {"flow_id": flow_id, "name": flow_id, **graph}, "studio")
+        assert code == 201 and not out["problems"], out
     return procs
 
 
 # --- helper ----------------------------------------------------------------------------------------------------
 
 
-def api(port: int, method: str, path: str, body: dict | None = None, who: str = "n8n") -> tuple[int, dict]:
+def api(port: int, method: str, path: str, body: dict | None = None, who: str = "studio") -> tuple[int, dict]:
     req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {KEYS[who]}"})
@@ -238,9 +221,9 @@ def child_ids(run: dict) -> list[str]:
     return seen
 
 
-async def create(svc: dict, run_id: str, pipeline: str, text: str, **inp) -> dict:
-    code, run = await asyncio.to_thread(api, svc["orchestrator"].port, "POST", "/v1/runs",
-                                        {"run_id": run_id, "pipeline": pipeline, "input": {"text": text, **inp}})
+async def create(svc: dict, run_id: str, flow: str, text: str) -> dict:
+    code, run = await asyncio.to_thread(api, svc["orchestrator"].port, "POST", f"/v1/flows/{flow}/runs",
+                                        {"run_id": run_id, "input": {"text": text}}, "n8n")
     assert code == 201, run
     return run
 
@@ -248,26 +231,24 @@ async def create(svc: dict, run_id: str, pipeline: str, text: str, **inp) -> dic
 # --- skenario --------------------------------------------------------------------------------------------------
 
 
-async def test_factory_red_technician_green_approve(stack, svc) -> None:
-    """E-7 (+ E-1): ai → ai → agent merah → technician → agent hijau → security (diff technician) → approve."""
-    await create(svc, "e7", "factory", "issue #7: tambah feature.txt REDFIRST", repo="demo/app")
-    run = await wait_status(svc, "e7", {"awaiting_approval", "failed", "needs_attention"}, 600)
+async def test_parallel_condition_approval_flow(stack, svc) -> None:
+    """Paralel (riset ‖ kritik) → gabung menerima keduanya → kondisi memilih cabang ya → approval → selesai."""
+    await create(svc, "studio1", "studio", "topik kopi")
+    run = await wait_status(svc, "studio1", {"awaiting_approval", "failed", "needs_attention"}, 120)
     assert run["status"] == "awaiting_approval", run
-    assert any("-t1-" in c for c in child_ids(run)), child_ids(run)  # technician putaran 1
-    qa = json.loads(run["outputs"]["qa"]["text"])
-    assert qa["passed"] is True and qa["commit"], qa
-    (sec,) = stack.llm_calls("security")
-    assert "+ok" in sec["user"] and "+salah" not in sec["user"], sec["user"]
-
+    assert run["nodes"]["tolak"]["status"] == "skipped" and run["nodes"]["cek"]["branch"] == "yes"
+    (gab,) = stack.llm_calls("gabung")
+    assert "riset: ok" in gab["user"] and "kritik: ok" in gab["user"], gab["user"]
     port = svc["orchestrator"].port
-    code, run = await asyncio.to_thread(api, port, "POST", "/v1/runs/e7/approve", {"comment": "telegram:1"},
-                                        "n8n-approve")
+    code, run = await asyncio.to_thread(api, port, "POST", "/v1/runs/studio1/nodes/izin/approve",
+                                        {"comment": "telegram:1"}, "approve")
     assert code == 200 and run["status"] == "succeeded", run
-    assert run["decision"]["by"] == "n8n-approve"
+    code, out = await asyncio.to_thread(api, port, "GET", "/v1/runs/studio1/nodes/out/output")
+    assert code == 200 and out["text"] == "gabung: ok", out
 
 
 async def test_duplicate_dispatch_runs_once(stack, svc) -> None:
-    """FS-03/FS-04: child_id sama dikirim 3x → 1 inference, 1 run agent."""
+    """child_id sama dikirim 3x → 1 inference."""
     gw = ad.AiGateway(f"http://127.0.0.1:{stack.gateway_port}", AI_KEY)
     prompt = "## input\nFS04 sekali saja"
     spec = ad.ChildSpec("ai", "fs04-ai", {"schema_version": 3, "job_id": "fs04-ai", "kind": "general",
@@ -280,46 +261,34 @@ async def test_duplicate_dispatch_runs_once(stack, svc) -> None:
     assert len([c for c in stack.llm_calls("fs04") if c["key"] == sha(prompt)]) == 1
     await gw.aclose()
 
-    runner = ad.AgentGateway(f"http://127.0.0.1:{svc['agent-gateway'].port}", RUNNER_KEY)
-    body = {"schema_version": 1, "job_id": "fs04-agent", "repo": "demo/app", "ref": "main", "task": "test",
-            "patch": "bukan diff\n", "metadata": {"step": "fs04"}}
-    for _ in range(3):
-        assert isinstance(await runner.dispatch(ad.ChildSpec("agent", "fs04-agent", body)), ad.Accepted)
-    st = await wait_child(runner, "fs04-agent", 120)
-    assert isinstance(st, ad.ChecksFailed), st  # patch tidak bisa diterapkan = tes merah, bukan error infra
-    await runner.aclose()
-    async with httpx.AsyncClient() as c:
-        view = (await c.get(f"http://127.0.0.1:{svc['agent-gateway'].port}/v1/runs/fs04-agent",
-                            headers={"Authorization": f"Bearer {RUNNER_KEY}"})).json()
-    assert view["attempts"] == 1, view
-
 
 async def test_timeout_cancel_confirmed_before_retry(stack, svc) -> None:
     """FS-08 + FS-10: attempt 2 baru di-POST setelah gateway mengonfirmasi attempt 1 `cancelled`, walau LLM-nya
     (fake mengabaikan putus koneksi) masih berjalan."""
-    await create(svc, "fs08", "slow", "SLOWONCE:25 lambat sekali")
-    run = await wait_status(svc, "fs08", {"succeeded", "failed", "needs_attention"}, 120)
+    await create(svc, "fs08", "slow", "SLOWONCE:45 lambat sekali")
+    run = await wait_status(svc, "fs08", {"succeeded", "failed", "needs_attention"}, 180)
     assert run["status"] == "succeeded", run
     first, _second = child_ids(run)
     _, job = await asyncio.to_thread(stack.gateway, "GET", f"/v1/jobs/{first}", None, "gw-e2e")
     assert job["status"] == "cancelled", job
     left_stopping = min(h["at"] for h in run["history"]
-                        if h.get("child_id") == first and h["from"].endswith("stopping"))
+                        if h.get("child_id") == first and h["event"] == "child_cancelled")
     calls = stack.llm_calls("lambat")
     assert len(calls) == 2, calls
     assert calls[1]["t"] >= left_stopping, (calls, run["history"])
-    assert calls[1]["t"] < calls[0]["t"] + 25, "attempt 2 seharusnya tidak menunggu LLM attempt 1 selesai"
+    assert calls[1]["t"] < calls[0]["t"] + 45, "attempt 2 seharusnya tidak menunggu LLM attempt 1 selesai"
 
 
 async def test_submit_idempotent_and_conflict(svc) -> None:
     """FS-16: 20 create bersamaan → 1 record; isi beda → 409."""
     port = svc["orchestrator"].port
-    body = {"run_id": "fs16", "pipeline": "plain", "input": {"text": "FS16"}}
-    results = await asyncio.gather(*[asyncio.to_thread(api, port, "POST", "/v1/runs", body) for _ in range(20)])
+    body = {"run_id": "fs16", "input": {"text": "FS16"}}
+    results = await asyncio.gather(*[asyncio.to_thread(api, port, "POST", "/v1/flows/plain/runs", body)
+                                     for _ in range(20)])
     codes = sorted(code for code, _ in results)
     assert codes.count(201) == 1 and set(codes) <= {200, 201}, codes
     assert len({r["run_id"] for _, r in results}) == 1
-    code, out = await asyncio.to_thread(api, port, "POST", "/v1/runs", {**body, "input": {"text": "lain"}})
+    code, out = await asyncio.to_thread(api, port, "POST", "/v1/flows/plain/runs", {**body, "input": {"text": "lain"}})
     assert code == 409 and out["error"] == "run_id_conflict"
     await wait_status(svc, "fs16", {"succeeded"}, 60)
 
@@ -342,9 +311,9 @@ async def test_big_output_ref_and_expired(stack, svc) -> None:
     for run_id in ("big-ok", "big-gone"):
         await create(svc, run_id, "big", f"BIG {run_id}")
         run = await wait_status(svc, run_id, {"awaiting_approval", "failed"}, 60)
-        gen = run["outputs"]["gen"]
+        gen = run["nodes"]["gen"]["output"]
         assert gen["text"] is None and gen["ref"] and gen["size"] == 40_000, gen
-    code, _ = await asyncio.to_thread(api, port, "POST", "/v1/runs/big-ok/approve", {}, "n8n-approve")
+    code, _ = await asyncio.to_thread(api, port, "POST", "/v1/runs/big-ok/nodes/tahan/approve", {}, "approve")
     assert code == 200
     run = await wait_status(svc, "big-ok", {"succeeded", "failed"}, 60)
     assert run["status"] == "succeeded", run
@@ -354,7 +323,7 @@ async def test_big_output_ref_and_expired(stack, svc) -> None:
     nc = await nats.connect(stack.nats_url, user="aiq-admin", password=NATS_PASSWORDS["NATS_ADMIN_PASSWORD"])
     await nc.jetstream().purge_stream("AI_JOBS")
     await nc.close()
-    code, _ = await asyncio.to_thread(api, port, "POST", "/v1/runs/big-gone/approve", {}, "n8n-approve")
+    code, _ = await asyncio.to_thread(api, port, "POST", "/v1/runs/big-gone/nodes/tahan/approve", {}, "approve")
     assert code == 200
     run = await wait_status(svc, "big-gone", {"succeeded", "failed"}, 60)
     assert run["status"] == "failed" and run["error"]["code"] == "input_unavailable", run
@@ -368,8 +337,8 @@ async def test_nats_outage_then_run_completes(stack, svc) -> None:
     await asyncio.sleep(2)
     stop = asyncio.create_task(asyncio.to_thread(stack.restart_nats, 8))
     await asyncio.sleep(3)
-    code, out = await asyncio.to_thread(api, port, "POST", "/v1/runs",
-                                        {"run_id": "fs11-b", "pipeline": "plain", "input": {"text": "x"}})
+    code, out = await asyncio.to_thread(api, port, "POST", "/v1/flows/plain/runs",
+                                        {"run_id": "fs11-b", "input": {"text": "x"}})
     assert code == 503 and out["error"] == "store_unavailable", out
     await stop
     run = await wait_status(svc, "fs11", {"succeeded", "failed", "needs_attention"}, 120)

@@ -191,17 +191,17 @@ async def test_key_from_file_strips_newline(tmp_path):
 
 
 async def test_engine_spec_body_is_accepted_by_adapter():
-    """Body yang dibangun engine (CONTRACTS §5.1) lewat adapter apa adanya, tanpa `routing`."""
+    """Body yang dibangun engine lewat adapter apa adanya, tanpa `routing` (run sensitive)."""
     from conftest import start
     from fakes import FakeKV
 
     from ai_orchestrator.engine import Engine
-    from ai_orchestrator.store import RunStore
+    from ai_orchestrator.store import Stores
 
     run = start().run
-    spec = await Engine(RunStore(FakeKV()), {}).child_spec(run)
+    spec = await Engine(Stores(FakeKV()), None).child_spec(run, "riset")
     srv = Server((202, {}))
     await gw(ad.AiGateway, srv).dispatch(spec)
     body = json.loads(srv.requests[0].content)
-    assert body["schema_version"] == 3 and body["job_id"] == "o-r1-0-1" and body["kind"] == "analysis"
+    assert body["schema_version"] == 3 and body["job_id"] == "o-r1-riset-1" and body["kind"] == "analysis"
     assert body["data_class"] == "sensitive" and "routing" not in body and "model" not in body

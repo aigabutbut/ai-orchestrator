@@ -1,8 +1,14 @@
-"""Record run di JetStream KV `ORCH_RUNS`: satu key per run, setiap tulis CAS (TECHNICAL_DESIGN §5)."""
+"""Dokumen di JetStream KV `ORCH_RUNS`: satu key per dokumen, setiap tulis CAS (revisi KV = token konkurensi).
+
+Satu bucket, awalan key per jenis: `run.<id>`, `agent.<id>`, `flow.<id>`, `flowver.<id>.<revisi>`.
+shortcut: berbagi bucket ORCH_RUNS karena ACL NATS user `aiq-orchestrator` hanya membuka bucket itu; pisah bucket
+bila jumlah run besar membuat daftar key lambat (perlu ubah ACL di ai-queue-worker + skrip admin).
+Key lama tanpa awalan (run v1) diabaikan.
+"""
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Generic, Protocol, TypeVar
 
 from nats.js.api import KeyValueConfig
 from nats.js.errors import (
@@ -12,12 +18,16 @@ from nats.js.errors import (
     KeyWrongLastSequenceError,
     NoKeysError,
 )
+from pydantic import BaseModel
 
-from .models import Run
+from .models import AgentProfile, Flow, Run
 
 WRONG_LAST_SEQUENCE = 10071  # nats-py: delete(last=) basi = BadRequestError, bukan KeyWrongLastSequenceError
 RUNS_BUCKET = "ORCH_RUNS"
 LEADER_BUCKET = "ORCH_LEADER"
+FLOW_VERSIONS_KEEP = 10
+
+M = TypeVar("M", bound=BaseModel)
 
 
 class Conflict(Exception):
@@ -32,50 +42,103 @@ class KV(Protocol):
     async def keys(self) -> list[str]: ...
 
 
-class RunStore:
-    def __init__(self, kv: KV) -> None:
-        self._kv = kv
+async def kv_keys(kv: KV) -> list[str]:
+    try:
+        return list(await kv.keys())
+    except NoKeysError:
+        return []
 
-    async def create(self, run: Run) -> int:
+
+class DocStore(Generic[M]):
+    def __init__(self, kv: KV, prefix: str, model: type[M]) -> None:
+        self._kv, self.prefix, self.model = kv, prefix, model
+
+    async def create(self, doc_id: str, doc: M) -> int:
         try:
-            return await self._kv.create(run.run_id, run.model_dump_json().encode())
+            return await self._kv.create(self.prefix + doc_id, doc.model_dump_json().encode())
         except KeyWrongLastSequenceError as exc:
-            raise Conflict(run.run_id) from exc
+            raise Conflict(doc_id) from exc
 
-    async def get(self, run_id: str) -> tuple[Run, int] | None:
+    async def get(self, doc_id: str) -> tuple[M, int] | None:
         try:
-            entry = await self._kv.get(run_id)
+            entry = await self._kv.get(self.prefix + doc_id)
         except KeyNotFoundError:  # termasuk KeyDeletedError
             return None
         if not entry.value:
             return None
-        return Run.model_validate_json(entry.value), entry.revision
+        return self.model.model_validate_json(entry.value), entry.revision
 
-    async def update(self, run: Run, last: int) -> int:
+    async def update(self, doc_id: str, doc: M, last: int) -> int:
         try:
-            return await self._kv.update(run.run_id, run.model_dump_json().encode(), last=last)
+            return await self._kv.update(self.prefix + doc_id, doc.model_dump_json().encode(), last=last)
         except KeyWrongLastSequenceError as exc:
-            raise Conflict(run.run_id) from exc
+            raise Conflict(doc_id) from exc
 
-    async def delete(self, run_id: str, last: int) -> None:
+    async def delete(self, doc_id: str, last: int | None = None) -> None:
         try:
-            await self._kv.delete(run_id, last=last)
+            await self._kv.delete(self.prefix + doc_id, last=last)
         except (KeyWrongLastSequenceError, KeyNotFoundError) as exc:
-            raise Conflict(run_id) from exc
+            raise Conflict(doc_id) from exc
         except BadRequestError as exc:
             if exc.err_code != WRONG_LAST_SEQUENCE:
                 raise
-            raise Conflict(run_id) from exc
+            raise Conflict(doc_id) from exc
 
     async def keys(self) -> list[str]:
+        n = len(self.prefix)
+        return [k[n:] for k in await kv_keys(self._kv) if k.startswith(self.prefix)]
+
+    async def all(self) -> list[tuple[M, int]]:
+        out = []
+        for k in await self.keys():
+            got = await self.get(k)
+            if got is not None:
+                out.append(got)
+        return out
+
+
+class RunStore(DocStore[Run]):
+    def __init__(self, kv: KV) -> None:
+        super().__init__(kv, "run.", Run)
+
+    async def create(self, run: Run) -> int:  # type: ignore[override]
+        return await super().create(run.run_id, run)
+
+    async def update(self, run: Run, last: int) -> int:  # type: ignore[override]
+        return await super().update(run.run_id, run, last)
+
+
+class Stores:
+    """Semua dokumen orkestrator di satu bucket."""
+
+    def __init__(self, kv: KV) -> None:
+        self.kv = kv
+        self.runs = RunStore(kv)
+        self.agents: DocStore[AgentProfile] = DocStore(kv, "agent.", AgentProfile)
+        self.flows: DocStore[Flow] = DocStore(kv, "flow.", Flow)
+        self.versions: DocStore[Flow] = DocStore(kv, "flowver.", Flow)
+
+    async def save_version(self, flow: Flow, revision: int) -> None:
+        """Simpan isi flow lama (sebelum ditimpa) sebagai versi; sisakan FLOW_VERSIONS_KEEP terbaru."""
         try:
-            return list(await self._kv.keys())
-        except NoKeysError:
-            return []
+            await self.versions.create(f"{flow.flow_id}.{revision}", flow)
+        except Conflict:
+            pass  # versi itu sudah tersimpan (tulis ulang setelah CAS gagal)
+        revs = await self.version_revisions(flow.flow_id)
+        for old in revs[FLOW_VERSIONS_KEEP:]:
+            try:
+                await self.versions.delete(f"{flow.flow_id}.{old}")
+            except Conflict:
+                pass
+
+    async def version_revisions(self, flow_id: str) -> list[int]:
+        pre = flow_id + "."
+        return sorted((int(k[len(pre):]) for k in await self.versions.keys()
+                       if k.startswith(pre) and k[len(pre):].isdigit()), reverse=True)
 
 
 async def open_buckets(js, *, lease_ttl_s: float):
-    """Buka (atau buat) `ORCH_RUNS` tanpa TTL (D2) dan `ORCH_LEADER` dengan TTL = 3x lease.
+    """Buka (atau buat) `ORCH_RUNS` tanpa TTL dan `ORCH_LEADER` dengan TTL = 3x lease.
 
     Untuk admin/tes: service hanya membuka bucket (`__main__`), karena user NATS-nya tidak boleh membuat (CONTRACTS §7).
     """

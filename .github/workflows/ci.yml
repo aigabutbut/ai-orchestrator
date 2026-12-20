@@ -76,8 +76,6 @@ jobs:
           repository: aigabutbut/ai-queue-worker
           ref: ${{ env.AQW_REF }}
           path: aqw
-      - name: Pull image sandbox agent-runner
-        run: docker pull -q node:22-alpine && docker pull -q postgres:17-alpine
       - name: Run E2E tests
         env:
           AQW_SRC: ${{ github.workspace }}/aqw
@@ -101,13 +99,9 @@ jobs:
           set +e; docker run --rm ai-orchestrator:ci; rc=$?; set -e
           test "$rc" -eq 2
           clients='{"n8n":{"key_sha256":"'"$(printf x | sha256sum | cut -d' ' -f1)"'","scopes":["runs:write"]}}'
-          # PIPELINES_FILE tidak ada → kode 2.
-          set +e; docker run --rm -e ORCH_CLIENTS_JSON="$clients" ai-orchestrator:ci; rc=$?; set -e
-          test "$rc" -eq 2
           # NATS tak terjangkau → kode 1 dalam NATS_CONNECT_TIMEOUT.
           set +e
-          timeout 60 docker run --rm -e ORCH_CLIENTS_JSON="$clients" -e PIPELINES_FILE=/p.json \
-            -v "$PWD/examples/pipelines.json:/p.json:ro" -e NATS_URL=nats://127.0.0.1:4999 \
+          timeout 60 docker run --rm -e ORCH_CLIENTS_JSON="$clients" -e NATS_URL=nats://127.0.0.1:4999 \
             -e NATS_CONNECT_TIMEOUT=3 -e METRICS_PORT=0 ai-orchestrator:ci
           rc=$?
           set -e
