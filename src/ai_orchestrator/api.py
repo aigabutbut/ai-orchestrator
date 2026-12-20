@@ -165,8 +165,13 @@ class Api:
 
     # --- dokumen (agen & flow) ---------------------------------------------------------------------------------
 
-    async def _agents(self) -> dict[str, AgentProfile]:
-        return {a.agent_id: a for a, _ in await self.stores.agents.all()}
+    async def _agents(self, flow: Flow | None = None) -> dict[str, AgentProfile]:
+        """Dengan flow: ambil langsung profil yang dipakai (get per id), tanpa kv.keys() yang bisa terpotong."""
+        if flow is None:
+            return {a.agent_id: a for a, _ in await self.stores.agents.all()}
+        used = sorted({getattr(n, "agent_id", None) for n in flow.nodes} - {None})
+        got = [await self.stores.agents.get(a) for a in used]
+        return {g[0].agent_id: g[0] for g in got if g is not None}
 
     async def _put_doc(self, request: web.Request, store, model, key: str, create: bool):
         """Validasi + tulis CAS. create: id dari body atau dibuat; update: `revision` wajib cocok."""
@@ -268,7 +273,7 @@ class Api:
         got = await self.stores.flows.get(request.match_info["id"])
         if got is None:
             return err(404, "not_found")
-        return web.json_response(self._flow_view(got[0], got[1], await self._agents()))
+        return web.json_response(self._flow_view(got[0], got[1], await self._agents(got[0])))
 
     async def flow_create(self, request: web.Request) -> web.Response:
         return await self._flow_write(request, True)
@@ -281,7 +286,7 @@ class Api:
         if isinstance(out, web.Response):
             return out
         doc, rev, status = out
-        return web.json_response(self._flow_view(doc, rev, await self._agents()), status=status)
+        return web.json_response(self._flow_view(doc, rev, await self._agents(doc)), status=status)
 
     async def flow_delete(self, request: web.Request) -> web.Response:
         if (denied := self._scope(request, "flows:write")) is not None:
@@ -327,7 +332,7 @@ class Api:
         got = await self.stores.flows.get(request.match_info["id"])
         if got is None:
             return err(404, "flow_not_found")
-        flow, agents = got[0], await self._agents()
+        flow, agents = got[0], await self._agents(got[0])
         if probs := problems(flow, agents):
             return err(400, "flow_invalid", probs)
         snap = snapshot(flow, agents)
