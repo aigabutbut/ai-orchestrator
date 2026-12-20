@@ -88,8 +88,11 @@ class Engine:
             return run
         if run.status == RunStatus.NEEDS_ATTENTION:
             return run  # digerakkan API (cancel)
+        # saat cancelling, child yang masih dispatching juga diamati: DELETE gateway menulis tombstone `cancelled`
+        # yang hanya terlihat lewat status (tanpa ini run menunggu sampai cancel_unconfirmed)
+        watch = (Phase.WAITING, Phase.STOPPING) + ((Phase.DISPATCHING,) if run.status == RunStatus.CANCELLING else ())
         for nid, st in run.nodes.items():
-            if st.status == "running" and st.phase in (Phase.WAITING, Phase.STOPPING):
+            if st.status == "running" and st.phase in watch:
                 ev = await self._status(nid, st.child_id)
                 if ev is not None:
                     await self.apply(run_id, ev)
