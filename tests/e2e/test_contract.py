@@ -144,7 +144,8 @@ async def svc(stack: ContractStack) -> dict:
 
     procs: dict[str, WorkerProc] = {}
     common = {"ROUTES_JSON": json.dumps(ROUTES), "BACKEND_ID": "b1", "CANCEL_ENABLED": "true",
-              "LLM_CANCEL_VERIFIED": "true", "KV_MAX_RESULT_BYTES": "1024"}  # hasil besar → stream (result_ref)
+              "LLM_CANCEL_VERIFIED": "true", "KV_MAX_RESULT_BYTES": "1024",  # hasil besar → stream (result_ref)
+              "JOB_TIMEOUT": "120"}  # > timeout node 30 dtk, supaya timeout orkestrator yang duluan (FS-08)
     procs["worker"] = stack.start_worker("worker", **common, **login("aiq-worker"))
     assert await procs["worker"].wait_ready(), procs["worker"].log
     clients = {"orchestrator": {"key_sha256": sha(AI_KEY), "kinds": ["*"]}}  # kind lokal saja (D16 ADR)
