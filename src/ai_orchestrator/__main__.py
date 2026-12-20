@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from .adapters import AiGateway
 from .api import Api
+from .blobs import PgBlobs
 from .config import Settings
 from .engine import Engine, lease_codec
 from .lease import KvLease
@@ -93,13 +94,16 @@ async def serve(s: Settings, opts: dict[str, Any]) -> int:
     ai = AiGateway.from_key_file(s.ai_gateway_url, s.ai_gateway_key_file)
     stores = Stores(runs_kv)
     lease = KvLease(leader_kv, "leader", ttl=s.lease_ttl_s, **lease_codec(s.instance_id))
-    engine = Engine(stores, ai, lease=lease, cfg=s.machine_config())
+    blobs = (PgBlobs.from_dsn_file(s.output_pg_dsn_file, retention_days=s.retention_days)
+             if s.output_pg_dsn_file else None)
+    engine = Engine(stores, ai, lease=lease, cfg=s.machine_config(), blobs=blobs)
     runner = web.AppRunner(Api(stores, engine, s.clients).app(), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, s.http_host, s.http_port).start()
     if s.metrics_port:
         start_http_server(s.metrics_port)
-    log.info("orkestrator siap", extra={"port": s.http_port, "version": 2, "ai_gateway": s.ai_gateway_url})
+    log.info("orkestrator siap", extra={"port": s.http_port, "version": 2, "ai_gateway": s.ai_gateway_url,
+                                        "output_store": "postgres" if blobs else "gateway"})
 
     while not stop.is_set():
         try:
@@ -114,6 +118,8 @@ async def serve(s: Settings, opts: dict[str, Any]) -> int:
     with contextlib.suppress(Exception):
         await lease.release()
     await ai.aclose()
+    if blobs is not None:
+        await blobs.aclose()
     with contextlib.suppress(Exception):
         await asyncio.wait_for(nc.drain(), 10)
     return 0

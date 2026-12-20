@@ -16,6 +16,7 @@ from collections.abc import Callable
 
 from . import adapters as ad
 from . import metrics
+from .blobs import Blobs
 from .lease import KvLease, LeaseConflict
 from .machine import Config, Event, Result, decide, text_output
 from .models import TERMINAL, Output, OutputRef, Phase, Run, RunStatus
@@ -35,8 +36,9 @@ class Unavailable(Exception):
 class Engine:
     def __init__(self, stores: Stores, executor: ad.Executor, *, lease: KvLease | None = None,
                  cfg: Config | None = None, clock: Callable[[], float] = time.time,
-                 rng: random.Random | None = None) -> None:
+                 rng: random.Random | None = None, blobs: Blobs | None = None) -> None:
         self.stores = stores
+        self.blobs = blobs
         self.store = stores.runs
         self.executor = executor
         self.lease = lease
@@ -105,7 +107,14 @@ class Engine:
             metrics.EXECUTOR_ERRORS.labels("ai", "transient").inc()
         match st:
             case ad.Succeeded(text):
-                return Event("child_succeeded", nid, cid, output=self._output(cid, text))
+                out = self._output(cid, text)
+                if out.ref is not None and self.blobs is not None:
+                    try:
+                        await self.blobs.put(cid, text, out.sha256)
+                    except Exception as exc:  # Postgres mati: tunda event, putaran berikut coba lagi
+                        log.warning("simpan output besar gagal", extra={"child_id": cid, "error": repr(exc)})
+                        return None
+                return Event("child_succeeded", nid, cid, output=out)
             case ad.ChecksFailed(summary):
                 return Event("child_failed", nid, cid, error=summary)
             case ad.Failed(error):
@@ -246,7 +255,14 @@ class Engine:
             return "\n\n".join([f"## {self.title(run, s)}\n{await self.text(run, s)}" for s in st.sources])
         if out.text is not None:
             return out.text
-        got = await self.executor.fetch_output(out.ref.child_id)
+        got = None
+        if self.blobs is not None:
+            try:
+                got = await self.blobs.get(out.ref.child_id)
+            except Exception as exc:
+                raise Unavailable(f"postgres: {exc!r}") from exc
+        if got is None:  # run lama / tanpa Postgres: ambil dari hasil child di gateway
+            got = await self.executor.fetch_output(out.ref.child_id)
         if isinstance(got, ad.Transient):
             raise Unavailable(got.error)
         if isinstance(got, ad.Missing) or hashlib.sha256(got.encode()).hexdigest() != out.sha256:
