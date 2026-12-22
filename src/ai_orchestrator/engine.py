@@ -106,7 +106,7 @@ class Engine:
         if isinstance(st, ad.Transient):
             metrics.EXECUTOR_ERRORS.labels("ai", "transient").inc()
         match st:
-            case ad.Succeeded(text):
+            case ad.Succeeded(text, worker):
                 out = self._output(cid, text)
                 if out.ref is not None and self.blobs is not None:
                     try:
@@ -114,7 +114,7 @@ class Engine:
                     except Exception as exc:  # Postgres mati: tunda event, putaran berikut coba lagi
                         log.warning("simpan output besar gagal", extra={"child_id": cid, "error": repr(exc)})
                         return None
-                return Event("child_succeeded", nid, cid, output=out)
+                return Event("child_succeeded", nid, cid, output=out, by=worker)
             case ad.ChecksFailed(summary):
                 return Event("child_failed", nid, cid, error=summary)
             case ad.Failed(error):

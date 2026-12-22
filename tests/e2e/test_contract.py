@@ -267,7 +267,7 @@ async def test_duplicate_dispatch_runs_once(stack, svc) -> None:
     for _ in range(3):
         assert isinstance(await gw.dispatch(spec), ad.Accepted)
     st = await wait_child(gw, "fs04-ai", 30)
-    assert isinstance(st, ad.Succeeded), st
+    assert isinstance(st, ad.Succeeded) and st.worker, st
     assert len([c for c in stack.llm_calls("fs04") if c["key"] == sha(prompt)]) == 1
     await gw.aclose()
 
