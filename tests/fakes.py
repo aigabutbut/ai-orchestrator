@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 
-from nats.js.errors import BadRequestError, KeyNotFoundError, KeyWrongLastSequenceError, NoKeysError
+from nats.js.errors import BadRequestError, KeyNotFoundError, KeyWrongLastSequenceError
 
 from ai_orchestrator import adapters as ad
 
@@ -15,9 +16,20 @@ class _Entry:
     revision: int
 
 
+class _Watcher:
+    def __init__(self, entries: list) -> None:
+        self._entries = iter(entries)
+
+    async def updates(self):
+        return next(self._entries)
+
+    async def stop(self) -> None:
+        pass
+
+
 class FakeKV:
     """Meniru semantik JetStream KV (revisi global, CAS). Disalin dari tests/conftest.py ai-queue-worker @ ac716d9
-    + `keys()` dan kait `before_write` untuk injeksi konflik/crash."""
+    + `status()`/`watchall()` dan kait `before_write` untuk injeksi konflik/crash."""
 
     def __init__(self) -> None:
         self.data: dict[str, _Entry] = {}
@@ -63,10 +75,12 @@ class FakeKV:
         del self.data[key]  # disederhanakan: tombstone = key tidak ada
         return True
 
-    async def keys(self) -> list[str]:
-        if not self.data:
-            raise NoKeysError
-        return list(self.data)
+    async def status(self) -> SimpleNamespace:
+        return SimpleNamespace(values=len(self.data))
+
+    async def watchall(self, **_) -> _Watcher:
+        n = len(self.data)
+        return _Watcher([SimpleNamespace(key=k, operation=None, delta=n - i) for i, k in enumerate(self.data, 1)])
 
     def bump(self, key: str) -> None:
         """Tulis pihak lain: revisi naik, isi sama."""
