@@ -16,7 +16,6 @@ from nats.js.errors import (
     BucketNotFoundError,
     KeyNotFoundError,
     KeyWrongLastSequenceError,
-    NoKeysError,
 )
 from pydantic import BaseModel
 
@@ -39,14 +38,32 @@ class KV(Protocol):
     async def create(self, key: str, value: bytes) -> int: ...
     async def update(self, key: str, value: bytes, last: int | None = None) -> int: ...
     async def delete(self, key: str, last: int | None = None) -> bool: ...
-    async def keys(self) -> list[str]: ...
+    async def status(self): ...  # -> BucketStatus(values)
+    async def watchall(self, **kwargs): ...  # -> KeyWatcher
 
 
 async def kv_keys(kv: KV) -> list[str]:
-    try:
-        return list(await kv.keys())
-    except NoKeysError:
+    """Semua key hidup, atau TimeoutError bila daftar tidak lengkap (API: 503); tidak pernah daftar terpotong.
+
+    Bukan `kv.keys()`: nats-py menandai "selesai" (None) bila consumer_info menjawab num_pending=0 sebelum pesan
+    pertamanya tiba (bucket berisi terbaca kosong), dan bisa melewatkan key yang sedang ditulis ulang. Di sini
+    selesai = jumlah key yang diterima sama dengan isi stream saat itu.
+    shortcut: values = jumlah key hanya untuk bucket history=1 (ORCH_RUNS), pakai subjects_filter bila history > 1.
+    """
+    if not (await kv.status()).values:
         return []
+    live: dict[str, bool] = {}
+    watcher = await kv.watchall(meta_only=True)
+    try:
+        while True:
+            entry = await watcher.updates()
+            if entry is None:
+                continue
+            live[entry.key] = entry.operation is None
+            if entry.delta == 0 and len(live) >= (await kv.status()).values:  # keduanya termasuk tombstone
+                return [k for k, ok in live.items() if ok]
+    finally:
+        await watcher.stop()
 
 
 class DocStore(Generic[M]):

@@ -166,7 +166,7 @@ class Api:
     # --- dokumen (agen & flow) ---------------------------------------------------------------------------------
 
     async def _agents(self, flow: Flow | None = None) -> dict[str, AgentProfile]:
-        """Dengan flow: ambil langsung profil yang dipakai (get per id), tanpa kv.keys() yang bisa terpotong."""
+        """Dengan flow: ambil langsung profil yang dipakai (get per id), tanpa membaca semua key."""
         if flow is None:
             return {a.agent_id: a for a, _ in await self.stores.agents.all()}
         used = sorted({getattr(n, "agent_id", None) for n in flow.nodes} - {None})
