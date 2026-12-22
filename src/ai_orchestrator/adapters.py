@@ -42,6 +42,7 @@ class Transient:
 @dataclass(frozen=True)
 class Succeeded:
     text: str
+    worker: str | None = None  # instance yang mengerjakan (`worker_id` hasil job)
 
 
 @dataclass(frozen=True)
@@ -194,7 +195,7 @@ class AiGateway(_Gateway):
         if not isinstance(result, dict) or not isinstance(result.get("output"), str):
             # hasil besar yang pesannya sudah hilang dari stream: gateway tidak bisa memuat `result_ref`
             return Failed("completed tanpa hasil terbaca (result_ref hilang)")
-        return Succeeded(result["output"])
+        return Succeeded(result["output"], result.get("worker_id"))
 
 
 class AgentGateway(_Gateway):

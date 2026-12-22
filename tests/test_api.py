@@ -152,12 +152,14 @@ async def test_run_to_completion_list_and_node_output(env):
     assert run["nodes"]["riset"]["phase"] == "dispatching"
     await env.engine.scan()
     assert (await call(env, "GET", "/v1/runs/r1/nodes/riset/output"))[0] == 409  # belum selesai
-    env.ex.finish("o-r1-riset-1", ad.Succeeded("fakta"))
+    env.ex.finish("o-r1-riset-1", ad.Succeeded("fakta", "ai-heavy-worker-pc"))
     await env.engine.scan()
     env.ex.finish("o-r1-tulis-1", ad.Succeeded("artikel"))
     await env.engine.scan()
     status, out = await call(env, "GET", "/v1/runs/r1/nodes/out/output", who="dash")
     assert status == 200 and out["text"] == "artikel"
+    _, run = await call(env, "GET", "/v1/runs/r1", who="dash")
+    assert [h["by"] for h in run["history"] if h["event"] == "child_succeeded"] == ["ai-heavy-worker-pc", None]
     status, lst = await call(env, "GET", "/v1/runs?flow=f1&status=succeeded", who="dash")
     (s,) = lst["runs"]
     assert s["status"] == "succeeded" and s["nodes"]["tulis"]["status"] == "done" and s["flow_name"] == "Uji"

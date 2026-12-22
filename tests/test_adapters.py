@@ -103,7 +103,7 @@ async def test_dispatch_network_error_is_transient(exc):
     (202, job_view("queued"), ad.Pending()),
     (202, job_view("processing"), ad.Pending()),
     (202, job_view("retry_wait"), ad.Pending()),
-    (200, job_view("completed", output="rencana"), ad.Succeeded("rencana")),
+    (200, job_view("completed", output="rencana"), ad.Succeeded("rencana", "w")),
     (200, job_view("completed"), ad.Failed("completed tanpa hasil terbaca (result_ref hilang)")),
     (200, job_view("failed", error="dlq: llm 500"), ad.Failed("dlq: llm 500")),
     (200, job_view("cancelled"), ad.Cancelled()),
