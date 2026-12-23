@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 
 import pytest
-from conftest import BRANCH, NOW, PARALLEL, e, n, start
+from conftest import AGENTS, BRANCH, NOW, PARALLEL, e, n, start
 from fakes import FakeExecutor, FakeKV
 
 from ai_orchestrator import adapters as ad
@@ -350,3 +350,16 @@ async def test_fallback_ignored_for_sensitive_run():
     first, retry = await _fail_first(World(FB))
     assert "routing" not in first and "routing" not in retry
     assert retry["kind"] == "general" and retry["data_class"] == "sensitive"
+
+
+async def test_allow_cloud_lets_sensitive_run_use_cloud_but_keeps_its_class():
+    w = World({**FB, "allow_cloud": True})
+    first, retry = await _fail_first(w)
+    assert first["routing"] == {"escalate_on_fail": True} and retry["kind"] == "cloud-analysis"
+    assert first["data_class"] == retry["data_class"] == "normal" and (await w.run()).data_class == "sensitive"
+
+
+async def test_model_is_sent_to_cloud_routes_only(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"model": "openrouter/x:free"}))
+    first, retry = await _fail_first(World(FB, data_class="normal"))
+    assert "model" not in first and retry["model"] == "openrouter/x:free"

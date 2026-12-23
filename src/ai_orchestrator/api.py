@@ -265,6 +265,7 @@ class Api:
         rows = sorted(await self.stores.flows.all(), key=lambda x: -x[0].updated_at)
         return web.json_response({"flows": [
             {"flow_id": f.flow_id, "name": f.name, "description": f.description, "data_class": f.data_class,
+             "allow_cloud": f.allow_cloud,
              "nodes": len(f.nodes), "updated_at": f.updated_at, "revision": rev,
              "problems": len(problems(f, agents))} for f, rev in rows]})
 
