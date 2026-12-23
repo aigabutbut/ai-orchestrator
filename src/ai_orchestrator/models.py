@@ -46,7 +46,7 @@ class AgentProfile(_Strict):
     system_prompt: str = Field(default="", max_length=16384)
     kind: str = Field(default="general", pattern=KIND_PATTERN)  # rute antrean: general/heavy/analysis/cloud-...
     fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)  # retry ke rute ini (Flow.cloud_ok)
-    model: str | None = Field(default=None, pattern=r"^[\w./:@+-]{1,200}$")  # hanya dipakai di rute cloud
+    model: str | None = Field(default=None, pattern=r"^[\w./:@+~-]{1,200}$")  # hanya dipakai di rute cloud
     params: AiParams | None = None
     updated_at: float = 0
 
