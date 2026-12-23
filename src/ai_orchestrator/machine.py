@@ -210,6 +210,8 @@ def _child(r: Run, ev: Event, now: float, cfg: Config, rng: random.Random) -> li
             st.phase, st.deadline = Phase.WAITING, now + node.timeout_s
             return []
         if t == "dispatch_rejected":
+            if st.attempt <= _listed(r, nid):  # rute/model ini ditolak: cadangan berikutnya mungkin diterima
+                return _retry_or_fail(r, nid, "executor_rejected", now, cfg, rng, ev.error)
             return _fail_node(r, nid, "executor_rejected", now, ev.error)
         if t == "input_unavailable":
             return _fail_node(r, nid, "input_unavailable", now, ev.error)
@@ -319,10 +321,15 @@ def _dispatch(r: Run, nid: str, attempt: int, now: float) -> list[Action]:
     return [Action("dispatch", nid, st.child_id)]
 
 
+def _listed(r: Run, nid: str) -> int:
+    """Panjang daftar cadangan pemilik: dicoba sampai habis walau `retries` lebih kecil."""
+    return len(r.backups(nid)) if r.flow.agents[r.flow.flow.node(nid).agent_id].fallbacks else 0
+
+
 def _retry_or_fail(r: Run, nid: str, code: str, now: float, cfg: Config, rng: random.Random,
                    msg: str | None = None) -> list[Action]:
     st, node = r.nodes[nid], r.flow.flow.node(nid)
-    if st.attempt <= node.retries:
+    if st.attempt <= max(node.retries, _listed(r, nid)):
         d = min(cfg.retry_max_s, cfg.retry_base_s * 2 ** (st.attempt - 1))
         st.phase, st.not_before, st.last_error = Phase.BACKOFF, now + d / 2 + rng.uniform(0, d / 2), msg
         st.deadline = st.cancel_deadline = None

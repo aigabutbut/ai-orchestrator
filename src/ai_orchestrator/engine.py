@@ -216,19 +216,23 @@ class Engine:
             system = f"{system}\n\n{JUDGE}".strip()
         elif node.task.strip():
             blocks.append(f"## Tugas\n{node.task}")
-        cloud_ok = run.data_class == "normal" or run.flow.flow.allow_cloud
-        body = {"schema_version": 3, "job_id": st.child_id, "kind": profile.kind, "prompt": "\n\n".join(blocks),
-                "data_class": "normal" if cloud_ok else run.data_class,  # gateway menolak rute cloud untuk sensitive
+        kind, model, backups = profile.kind, profile.model, run.backups(nid)
+        if st.attempt > 1 and backups:
+            backup = backups[min(st.attempt - 2, len(backups) - 1)]  # cadangan ke-1, ke-2, …; habis = yang terakhir
+            kind, model = backup.kind, backup.model
+        body = {"schema_version": 3, "job_id": st.child_id, "kind": kind, "prompt": "\n\n".join(blocks),
+                "data_class": "normal" if run.cloud_ok else run.data_class,  # gateway menolak cloud untuk sensitive
                 "metadata": {"orchestrator_run": run.run_id, "step": nid, "agent": profile.agent_id,
                              "attempt": st.attempt}}
-        if profile.fallback_kind and cloud_ok:
-            if st.attempt > 1:
-                body["kind"] = profile.fallback_kind  # retry (lokal gagal/timeout) -> rute cadangan
-                body["metadata"]["fallback_from"] = profile.kind
-            else:
-                body["routing"] = {"escalate_on_fail": True}  # jawaban terpotong -> worker oper ke cloud
-        if profile.model and body["kind"].startswith("cloud"):  # rute lokal: nama lain membuat llama.cpp ganti model
-            body["model"] = profile.model
+        if backups and st.attempt > 1:
+            body["metadata"]["fallback_from"] = profile.kind
+        elif backups and run.cloud_ok and (not profile.fallbacks or (
+                backups[0].kind.startswith("cloud") and not backups[0].model)):
+            # jawaban terpotong -> worker oper ke cloud. Worker memakai model bawaannya, jadi hanya bila
+            # cadangan pertama pemilik memang bawaan antrean.
+            body["routing"] = {"escalate_on_fail": True}
+        if model and kind.startswith("cloud"):  # rute lokal: nama lain membuat llama.cpp ganti model
+            body["model"] = model
         if system:
             body["system_prompt"] = system
         if profile.params is not None:
