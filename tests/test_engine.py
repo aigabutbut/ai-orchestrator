@@ -12,7 +12,7 @@ from ai_orchestrator import adapters as ad
 from ai_orchestrator.engine import INLINE_MAX, JUDGE, Engine, lease_codec
 from ai_orchestrator.lease import KvLease
 from ai_orchestrator.machine import Config, Event
-from ai_orchestrator.models import Phase, RunStatus
+from ai_orchestrator.models import AiParams, Backup, Phase, RunStatus
 from ai_orchestrator.store import Conflict, Stores
 
 CFG = Config()
@@ -363,3 +363,55 @@ async def test_model_is_sent_to_cloud_routes_only(monkeypatch):
     monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"model": "openrouter/x:free"}))
     first, retry = await _fail_first(World(FB, data_class="normal"))
     assert "model" not in first and retry["model"] == "openrouter/x:free"
+
+
+async def _all_fail(w: World) -> list[dict]:
+    """Gagalkan setiap percobaan; kembalikan isi job per percobaan."""
+    eng = w.engine()
+    await w.create()
+    bodies = []
+    while (await w.run()).status not in (RunStatus.FAILED, RunStatus.SUCCEEDED):
+        await eng.scan()
+        cid = (await w.run()).nodes["a"].child_id
+        bodies.append(w.body(cid))
+        w.ex.finish(cid, ad.Failed("backend down"))
+        await eng.scan()
+        w.clock.now = (await w.run()).nodes["a"].not_before or w.clock.now
+        assert len(bodies) < 9
+    return bodies
+
+
+ORDERED = [Backup(kind="cloud-analysis", model="a/satu"), Backup(kind="heavy"), Backup(kind="cloud-analysis")]
+
+
+async def test_ordered_backups_are_all_tried_in_order(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={
+        "fallbacks": ORDERED, "params": AiParams(reasoning_effort="high")}))
+    bodies = await _all_fail(World(FB, data_class="normal"))
+    assert [(b["kind"], b.get("model")) for b in bodies] == [
+        ("general", None), ("cloud-analysis", "a/satu"), ("heavy", None), ("cloud-analysis", None)]
+    assert "routing" not in bodies[0]  # worker tidak boleh melompati model pilihan pemilik
+    assert all(b["params"]["reasoning_effort"] == "high" for b in bodies)
+
+
+async def test_ordered_backups_skip_cloud_in_sensitive_run(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"fallbacks": ORDERED}))
+    bodies = await _all_fail(World(FB))
+    assert [b["kind"] for b in bodies] == ["general", "heavy"] and "routing" not in bodies[0]
+
+
+async def test_default_cloud_first_still_escalates(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"fallbacks": ORDERED[2:]}))
+    first, retry = await _fail_first(World(FB, data_class="normal"))
+    assert first["routing"] == {"escalate_on_fail": True} and retry["kind"] == "cloud-analysis"
+
+
+async def test_rejected_model_moves_to_next_backup(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"fallbacks": ORDERED[1:2]}))
+    w = World(FB)
+    eng = w.engine()
+    await w.create()
+    w.ex.dispatch_reply = ad.Rejected("403 model")
+    await eng.scan()
+    run = await w.run()
+    assert run.status == RunStatus.RUNNING and run.nodes["a"].phase == Phase.BACKOFF

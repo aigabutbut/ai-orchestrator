@@ -22,6 +22,8 @@ MAX_NODES = 50
 MAX_EDGES = 100
 INPUT_TEXT_MAX = 65536
 
+MODEL_PATTERN = r"^[\w./:@+~-]{1,200}$"
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -34,6 +36,12 @@ class AiParams(_Strict):
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
     max_tokens: int | None = Field(default=None, ge=1)
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = None
+
+
+class Backup(_Strict):
+    kind: str = Field(pattern=KIND_PATTERN)
+    model: str | None = Field(default=None, pattern=MODEL_PATTERN)  # hanya dipakai di rute cloud
 
 
 class AgentProfile(_Strict):
@@ -46,9 +54,16 @@ class AgentProfile(_Strict):
     system_prompt: str = Field(default="", max_length=16384)
     kind: str = Field(default="general", pattern=KIND_PATTERN)  # rute antrean: general/heavy/analysis/cloud-...
     fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)  # retry ke rute ini (Flow.cloud_ok)
-    model: str | None = Field(default=None, pattern=r"^[\w./:@+~-]{1,200}$")  # hanya dipakai di rute cloud
+    model: str | None = Field(default=None, pattern=MODEL_PATTERN)  # hanya dipakai di rute cloud
+    fallbacks: list[Backup] = Field(default_factory=list, max_length=10)  # urut; terisi = menggantikan fallback_kind
     params: AiParams | None = None
     updated_at: float = 0
+
+    def backups(self, cloud_ok: bool) -> list[Backup]:
+        """Cadangan yang boleh dipakai run ini, sesuai urutan pemilik."""
+        if self.fallbacks:
+            return [b for b in self.fallbacks if cloud_ok or not b.kind.startswith("cloud")]
+        return [Backup(kind=self.fallback_kind, model=self.model)] if self.fallback_kind and cloud_ok else []
 
 
 # --- flow --------------------------------------------------------------------------------------------------
@@ -251,6 +266,13 @@ class Run(_Strict):
     @property
     def label(self) -> str:
         return str(self.status)
+
+    @property
+    def cloud_ok(self) -> bool:
+        return self.data_class == "normal" or self.flow.flow.allow_cloud
+
+    def backups(self, nid: str) -> list[Backup]:
+        return self.flow.agents[self.flow.flow.node(nid).agent_id].backups(self.cloud_ok)
 
 
 def child_id(run_id: str, node_id: str, attempt: int) -> str:
