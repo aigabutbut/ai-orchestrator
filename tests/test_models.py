@@ -7,7 +7,7 @@ from conftest import AGENTS, BRANCH, LINEAR, PARALLEL, e, flow, n
 from pydantic import ValidationError
 
 from ai_orchestrator.graph import problems, snapshot
-from ai_orchestrator.models import Flow, child_id
+from ai_orchestrator.models import AgentProfile, Flow, child_id
 
 
 @pytest.mark.parametrize("graph", [LINEAR, PARALLEL, BRANCH])
@@ -62,6 +62,12 @@ def test_note_and_input_output_edge_rules():
     m = msgs(g)
     assert "catatan tidak bisa disambung" in m
     assert "node input tidak menerima sambungan masuk" in m and "node output tidak punya sambungan keluar" in m
+
+
+def test_model_name_allows_openrouter_latest_alias():
+    AgentProfile(agent_id="a", name="A", model="openrouter/~deepseek/deepseek-flash-latest")
+    with pytest.raises(ValidationError):
+        AgentProfile(agent_id="a", name="A", model="dua kata")
 
 
 def test_schema_rejects_unknown_type_and_bad_id():
