@@ -101,6 +101,7 @@ class FakeExecutor:
         self.posts: list[str] = []  # setiap POST, termasuk ulang
         self.cancels: list[str] = []
         self.outputs: dict[str, str] = {}  # untuk fetch_output (hasil besar)
+        self.partials: dict[str, str | ad.Transient] = {}
         self.dispatch_reply: ad.DispatchResult | None = None  # paksa Rejected/Transient
         self.cancel_works = True
         self.crash: str | None = None  # "before_post" | "after_post": raise sekali
@@ -138,6 +139,9 @@ class FakeExecutor:
 
     async def fetch_output(self, child_id: str) -> str | ad.Missing | ad.Transient:
         return self.outputs.get(child_id, ad.Missing())
+
+    async def fetch_partial(self, child_id: str) -> str | ad.Transient | None:
+        return self.partials.get(child_id)
 
     # --- skrip tes ---
 

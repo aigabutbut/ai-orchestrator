@@ -205,3 +205,11 @@ async def test_engine_spec_body_is_accepted_by_adapter():
     body = json.loads(srv.requests[0].content)
     assert body["schema_version"] == 3 and body["job_id"] == "o-r1-riset-1" and body["kind"] == "analysis"
     assert body["data_class"] == "sensitive" and "routing" not in body and "model" not in body
+
+
+@pytest.mark.parametrize("reply,expected", [
+    ((200, {"status": "failed", "partial": "setengah"}), "setengah"),
+    ((200, {"status": "failed", "partial": None}), None),
+    ((200, {"status": "failed"}), None), ((404, {"status": "unknown"}), None)])
+async def test_fetch_partial(reply, expected):
+    assert await gw(ad.AiGateway, Server(reply)).fetch_partial("o-r1-0-1") == expected
