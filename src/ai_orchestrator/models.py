@@ -45,7 +45,8 @@ class AgentProfile(_Strict):
     avatar: str = Field(default="", max_length=8)  # emoji; kosong = avatar dari nama
     system_prompt: str = Field(default="", max_length=16384)
     kind: str = Field(default="general", pattern=KIND_PATTERN)  # rute antrean: general/heavy/analysis/cloud-...
-    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)  # retry ke rute ini (flow normal saja)
+    fallback_kind: str | None = Field(default=None, pattern=KIND_PATTERN)  # retry ke rute ini (Flow.cloud_ok)
+    model: str | None = Field(default=None, pattern=r"^[\w./:@+-]{1,200}$")  # hanya dipakai di rute cloud
     params: AiParams | None = None
     updated_at: float = 0
 
@@ -124,10 +125,15 @@ class Flow(_Strict):
     flow_id: str = Field(pattern=ID_PATTERN)
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=500)
-    data_class: Literal["sensitive", "normal"] = "sensitive"  # sensitive = tidak pernah ke rute cloud
+    data_class: Literal["sensitive", "normal"] = "sensitive"  # sensitive = tidak ke rute cloud, kecuali allow_cloud
+    allow_cloud: bool = False  # izin pemilik: agen cloud boleh di flow sensitive (hasilnya tetap berkelas sensitive)
     nodes: list[Node] = Field(default_factory=list, max_length=MAX_NODES)
     edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
     updated_at: float = 0
+
+    @property
+    def cloud_ok(self) -> bool:
+        return self.data_class == "normal" or self.allow_cloud
 
     def node(self, node_id: str) -> Any:
         return next((n for n in self.nodes if n.id == node_id), None)

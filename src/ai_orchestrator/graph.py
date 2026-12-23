@@ -77,7 +77,7 @@ def problems(flow: Flow, agents: dict[str, AgentProfile]) -> list[dict[str, str]
                 out.append({"node": n.id, "message": "pilih profil agen"})
             elif agent_id not in agents:
                 out.append({"node": n.id, "message": f"profil agen {agent_id!r} tidak ada"})
-            elif flow.data_class == "sensitive" and agents[agent_id].kind.startswith("cloud"):
+            elif not flow.cloud_ok and agents[agent_id].kind.startswith("cloud"):
                 out.append({"node": n.id, "message": "agen memakai rute cloud tapi flow bertanda sensitif"})
         if n.type == "condition":
             if n.mode == "contains" and not n.keywords:

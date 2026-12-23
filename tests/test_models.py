@@ -53,6 +53,7 @@ def test_cloud_agent_needs_normal_flow():
          "edges": [e("in", "a"), e("a", "out")]}
     assert msgs(g) == ["agen memakai rute cloud tapi flow bertanda sensitif"]
     assert msgs(g, data_class="normal") == []
+    assert msgs({**g, "allow_cloud": True}) == []
 
 
 def test_note_and_input_output_edge_rules():
