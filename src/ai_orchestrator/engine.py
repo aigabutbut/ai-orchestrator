@@ -19,13 +19,14 @@ from . import metrics
 from .blobs import Blobs
 from .lease import KvLease, LeaseConflict
 from .machine import Config, Event, Result, decide, text_output
-from .models import TERMINAL, Output, OutputRef, Phase, Run, RunStatus
+from .models import TERMINAL, Output, OutputRef, Phase, Run, RunStatus, child_id
 from .store import Conflict, Stores
 
 log = logging.getLogger(__name__)
 
 CAS_ATTEMPTS = 5
 INLINE_MAX = 32 * 1024  # output > 32 KB disimpan sebagai referensi ke child
+RESUME_MAX_BYTES = 240_000  # MAX_PAYLOAD_BYTES gateway 256 KB; lebih dari ini langkah diulang dari awal
 JUDGE = "Jawab hanya dengan satu kata: YA atau TIDAK."
 
 
@@ -237,7 +238,22 @@ class Engine:
             body["system_prompt"] = system
         if profile.params is not None:
             body["params"] = profile.params.model_dump(exclude_none=True)
+        if st.attempt > 1 and node.type != "condition":  # jawaban ya/tidak terlalu pendek untuk diteruskan
+            partial = await self._partial(run, nid)
+            if partial and len(json.dumps(body, ensure_ascii=False).encode()) + len(
+                    partial.encode()) < RESUME_MAX_BYTES:
+                body["resume_text"] = partial
         return ad.ChildSpec("ai", st.child_id, body)
+
+    async def _partial(self, run: Run, nid: str) -> str | None:
+        """Jawaban setengah jadi dari percobaan sebelumnya (yang ditolak gateway tidak punya, jadi mundur terus)."""
+        for n in range(run.nodes[nid].attempt - 1, 0, -1):
+            got = await self.executor.fetch_partial(child_id(run.run_id, nid, n))
+            if isinstance(got, ad.Transient):
+                raise Unavailable(got.error)
+            if got:
+                return got
+        return None
 
     @staticmethod
     def title(run: Run, nid: str) -> str:

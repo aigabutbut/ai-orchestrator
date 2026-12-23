@@ -89,6 +89,7 @@ class Executor(Protocol):
     async def status(self, child_id: str) -> StatusResult: ...
     async def cancel(self, child_id: str, reason: str) -> object: ...  # hasil diabaikan: konfirmasi lewat status
     async def fetch_output(self, child_id: str) -> str | Missing | Transient: ...
+    async def fetch_partial(self, child_id: str) -> str | Transient | None: ...  # jawaban yang belum selesai
 
 
 PENDING = frozenset({"queued", "processing", "running", "retry_wait"})
@@ -183,6 +184,12 @@ class _Gateway:
         if isinstance(st, Transient):
             return st
         return Missing()
+
+    async def fetch_partial(self, child_id: str) -> str | Transient | None:
+        resp = await self._call("GET", child_id)
+        if isinstance(resp, Transient):
+            return resp
+        return (resp.json().get("partial") or None) if resp.status_code in (200, 202) else None
 
 
 class AiGateway(_Gateway):

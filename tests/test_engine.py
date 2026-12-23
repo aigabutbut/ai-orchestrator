@@ -415,3 +415,31 @@ async def test_rejected_model_moves_to_next_backup(monkeypatch):
     await eng.scan()
     run = await w.run()
     assert run.status == RunStatus.RUNNING and run.nodes["a"].phase == Phase.BACKOFF
+
+
+async def test_next_attempt_resumes_partial_answer_of_failed_child(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"fallbacks": ORDERED}))
+    w = World(FB, data_class="normal")
+    first = "o-r1-a-1"
+    w.ex.partials[first] = "Bab 1 selesai. "
+    bodies = await _all_fail(w)
+    assert bodies[0]["job_id"] == first and "resume_text" not in bodies[0]
+    assert [b.get("resume_text") for b in bodies[1:]] == ["Bab 1 selesai. "] * 3  # percobaan tanpa teks dilewati
+
+
+async def test_unreadable_or_oversized_partial(monkeypatch):
+    monkeypatch.setitem(AGENTS, "penulis", AGENTS["penulis"].model_copy(update={"fallbacks": ORDERED[1:2]}))
+    w = World(FB)
+    eng = w.engine()
+    await w.create()
+    await eng.scan()
+    cid = (await w.run()).nodes["a"].child_id
+    w.ex.partials[cid] = ad.Transient("503")
+    w.ex.finish(cid, ad.Failed("x"))
+    await eng.scan()
+    w.clock.now = (await w.run()).nodes["a"].not_before
+    await eng.scan()
+    assert len(w.ex.posts) == 1  # gateway belum terbaca: tunggu, jangan buang jawaban lama
+    w.ex.partials[cid] = "x" * 250_000
+    await eng.scan()
+    assert len(w.ex.posts) == 2 and "resume_text" not in w.body(w.ex.posts[1])
