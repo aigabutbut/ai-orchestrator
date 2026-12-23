@@ -37,6 +37,7 @@ class CreateRun(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
     input: RunInput
+    shared_prompt: str = Field(default="", max_length=8000)  # aturan bersama, ditaruh sebelum prompt tiap agen
 
 
 class Decide(BaseModel):
@@ -335,6 +336,14 @@ class Api:
         flow, agents = got[0], await self._agents(got[0])
         if probs := problems(flow, agents):
             return err(400, "flow_invalid", probs)
+        if shared := body.shared_prompt.strip():
+            # digabung ke salinan profil milik run: ikut beku dan ikut fingerprint, bentuk data run tidak berubah
+            try:
+                agents = {k: AgentProfile.model_validate(
+                    {**a.model_dump(), "system_prompt": f"{shared}\n\n{a.system_prompt}".strip()})
+                    for k, a in agents.items()}
+            except ValidationError:
+                return err(400, "shared_prompt_too_long", "aturan bersama + prompt agen melebihi batas")
         snap = snapshot(flow, agents)
         run_id = body.run_id or uuid.uuid4().hex
         fp = fingerprint(snap, body.input.model_dump(), flow.data_class)

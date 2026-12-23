@@ -137,6 +137,20 @@ async def test_run_invalid_flow_400_and_missing_404(env):
     assert (await call(env, "POST", "/v1/flows/kosong/runs", body={"input": {"text": ""}}))[0] == 400
 
 
+async def test_shared_prompt_reaches_every_agent_and_is_frozen(env):
+    await seed(env)
+    body = {"run_id": "aturan-1", "input": {"text": "topik"}, "shared_prompt": " ATURAN \n"}
+    status, run = await call(env, "POST", "/v1/flows/f1/runs", body=body)
+    prompts = [a["system_prompt"] for a in run["flow"]["agents"].values()]
+    assert status == 201 and prompts and all(p.startswith("ATURAN\n\nROLE:") for p in prompts)
+    assert (await call(env, "POST", "/v1/flows/f1/runs", body=body))[0] == 200
+    assert (await call(env, "POST", "/v1/flows/f1/runs", body={**body, "shared_prompt": "LAIN"}))[0] == 409
+    assert (await call(env, "GET", "/v1/runs/aturan-1"))[1]["flow"]["agents"] == run["flow"]["agents"]
+    agents = (await call(env, "GET", "/v1/agents"))[1]["agents"]
+    assert not any("ATURAN" in a["system_prompt"] for a in agents)  # profil asli tidak ikut berubah
+    assert (await call(env, "POST", "/v1/flows/f1/runs", body={**body, "shared_prompt": "x" * 8001}))[0] == 400
+
+
 async def test_run_idempotent_and_conflict(env):
     await seed(env)
     body = {"run_id": "issue-1", "input": {"text": "topik"}}
